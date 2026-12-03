@@ -45,6 +45,7 @@
               crossPkgs.stdenv.cc
               crossPkgs.binutils
               pkgs.gnumake
+              (pkgs.python3.withPackages (ps: [ ps.pillow ]))
             ];
 
             # -m68010 is mandatory: GCC's m68k default is 68020 code,
