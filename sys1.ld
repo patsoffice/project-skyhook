@@ -1,36 +1,56 @@
-/* Skyhook linker script — Atari System 1 (68010, bare metal).
+/* Skyhook linker script — cartridge (daughterboard) program ROM.
  * Copyright (C) 2026 Patrick Lawrence.
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * ROM $000000-$07FFFF holds everything; RAM $400000-$401FFF holds
- * .data and .bss. Nothing is placed in the Slapstic window
+ * The game lives at $010000-$7FFFF. The motherboard BIOS owns
+ * $000000-$007FFF (vectors, POST) and jumps to the cartridge entry
+ * at $010000: a jump table (.cart_entry) leading to crt0, with the
+ * checksum directory at $10080 and code from $100A0.
+ * The .vectors section in crt0 is discarded: vectors belong to the
+ * BIOS image, never the cartridge. RAM $400000-$401FFF holds .data
+ * and .bss. Nothing is placed in the Slapstic window
  * $080000-$087FFF: any access there arms the bank switcher.
  * Stack top $401F00 follows Phosphor's test ROMs.
  */
+ENTRY(_cart_entry)
+
 MEMORY
 {
-  ROM (rx)  : ORIGIN = 0x000000, LENGTH = 512K
+  CART (rx) : ORIGIN = 0x010000, LENGTH = 448K
   RAM (rwx) : ORIGIN = 0x400000, LENGTH = 8K
 }
 
 SECTIONS
 {
-  .vectors 0x000000 :
+  /* Jump table the BIOS chains through: entry + VBLANK + spares. */
+  .cart_entry 0x010000 :
   {
-    KEEP(*(.vectors))
-  } > ROM
+    KEEP(*(.cart_entry))
+  } > CART
 
-  .text :
+  /* Checksum directory the BIOS walks. */
+  .cartdir 0x10080 :
+  {
+    KEEP(*(.cartdir))
+  } > CART
+
+  .text 0x100A0 :
   {
     *(.text)
     *(.text.*)
-  } > ROM
+  } > CART
 
   .rodata :
   {
     *(.rodata)
     *(.rodata.*)
-  } > ROM
+  } > CART
+
+  /* Vectors belong to the BIOS image, never the cartridge. */
+  /DISCARD/ :
+  {
+    *(.vectors)
+  }
 
   /* .data lives in RAM at runtime, loaded from ROM (LMA in ROM). */
   .data :
@@ -39,7 +59,7 @@ SECTIONS
     *(.data)
     *(.data.*)
     _data_end = .;
-  } > RAM AT > ROM
+  } > RAM AT > CART
 
   _data_load = LOADADDR(.data);
 

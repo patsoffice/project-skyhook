@@ -1,6 +1,8 @@
 # Skyhook skeleton — Atari System 1 (68010, bare metal).
 # Build inside the Nix dev shell: `nix develop` then `make`.
-# All outputs go under build/: game.elf, game.bin, game.map.
+# All outputs go under build/: game.elf, game.bin, game.map (cartridge
+# at $010000); bios.elf, bios.bin, bios.map (minute-BIOS shim at $0);
+# combined.bin (flat test image: BIOS at 0, cartridge at $010000).
 
 BUILD   = build
 CC      = m68k-none-elf-gcc
@@ -17,7 +19,12 @@ OBJS = $(BUILD)/crt0.o $(BUILD)/main.o
 ELF  = $(BUILD)/game.elf
 BIN  = $(BUILD)/game.bin
 
-all: $(ELF) $(BIN) sprites preview
+BIOS_OBJS = $(BUILD)/bios.o
+BIOS_ELF  = $(BUILD)/bios.elf
+BIOS_BIN  = $(BUILD)/bios.bin
+COMBINED  = $(BUILD)/combined.bin
+
+all: $(ELF) $(BIN) $(COMBINED) sprites preview
 
 $(ELF): $(OBJS) sys1.ld | $(BUILD)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS) $(LDLIBS) -Wl,-Map,$(BUILD)/game.map
@@ -30,6 +37,20 @@ $(BUILD)/%.o: src/%.S | $(BUILD)
 
 $(BIN): $(ELF)
 	$(OBJCOPY) -O binary $< $@
+	python3 tools/checksum.py $@
+
+$(BIOS_ELF): $(BIOS_OBJS) sys1-bios.ld | $(BUILD)
+	$(CC) $(CFLAGS) -T sys1-bios.ld -nostdlib -nostartfiles -o $@ $(BIOS_OBJS) $(LDLIBS) -Wl,-Map,$(BUILD)/bios.map
+
+$(BIOS_BIN): $(BIOS_ELF)
+	$(OBJCOPY) -O binary $< $@
+
+# Flat test image: BIOS at 0, cartridge at $010000, zero-padded gap
+# (a ROM-less board reads zero). Loads through the flat-poke path.
+$(COMBINED): $(BIOS_BIN) $(BIN) | $(BUILD)
+	cp $(BIOS_BIN) $@
+	truncate -s 65536 $@
+	cat $(BIN) >> $@
 
 $(BUILD):
 	mkdir -p $@
