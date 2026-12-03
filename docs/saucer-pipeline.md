@@ -1,0 +1,86 @@
+# Saucer sprite pipeline: model → renders → frames → `src/saucer_tiles.h`
+
+How the 37-frame banking saucer gets from Blender into the game.
+Regenerate everything after adding or re-rendering (repo root):
+
+```sh
+make sprites   # renders/ -> frames-32x32/ -> src/saucer_tiles.h
+```
+
+(`make frames` / `make tiles` run the stages separately; the recipes call
+`tools/downsample.py` and `tools/tiles.py`, which also work standalone.)
+`make preview` rebuilds `preview/saucer.html`, the self-contained browser
+preview, from the frames.
+
+## 1. Model: `models/saucer.blend`
+
+One group named `Saucer` (collection + parent empty; banking rotates the
+empty, everything else is its child):
+
+- `Hull`: flattened ellipsoid, dia 3.2 × height 0.8, light gray metallic.
+- `LaserTrack`: dark gray band around the rim, radius 1.65 × height 0.3.
+  No laser dot (the laser is a separate sprite).
+- `Dome`: hemisphere, dia 1.2 × height 0.4, slightly darker gray, with
+  `DomeRing_1/2/3`, three thin ring lines. No dots of any kind.
+- `EnginePanel_00`...`EnginePanel_11`: 12 individual boxes around the rim,
+  evenly spaced, sharing one bright-yellow `EnginePanel` material
+  (the color-cycling engine: rectangular panels, not dots).
+
+Four materials, kept separate so pens can be split for palette cycling:
+`Hull`, `Dome`, `LaserTrack`, `EnginePanel`.
+
+Camera `IsoCam`: orthographic, scale 5.0, at (7.59, −7.59, 5.37), i.e.
+looking at the origin from (1, −1, 0.7071), the 2:1 isometric. Saucer stays
+centered with padding top and bottom so 24° banks never clip. Light
+`KeySun` is fixed in the scene, never parented to the saucer, and every
+bank direction is rendered separately, never mirrored (mirroring would
+flip the shading).
+
+Posing: bank *toward* movement direction θ by φ about the horizontal axis
+(−sinθ, cosθ, 0) via axis-angle on the `Saucer` empty. Flat + 12° (level 1)
++ 24° (level 2), 18 directions each in 20° steps (000...340).
+
+Render: Blender Workbench, flat light, MATERIAL color, no shadows,
+transparent film, 256×256 RGBA PNG.
+
+## 2. Renders: `renders/` (37 files)
+
+`saucer_flat.png`, `saucer_bank_l1_000.png` ... `saucer_bank_l1_340.png`,
+`saucer_bank_l2_000.png` ... `saucer_bank_l2_340.png`. Checked in at full
+resolution so the downsample step is reproducible.
+
+## 3. Frames: `frames-32x32/` (37 + previews)
+
+`tools/downsample.py`: PIL resize 256×256 → 32×32 with `Image.LANCZOS`
+(averages pixels so thin panels survive; NEAREST drops them at 8:1).
+`*-32x32.png` files feed the converter; `*-8x.png` files and
+`sheet-l1-8x.png` / `sheet-l2-8x.png` are NEAREST-upscaled previews only,
+never converter input. Non-square or angle-less renders are skipped.
+
+## 4. Tiles: `src/saucer_tiles.h` (generated, do not hand-edit)
+
+`tools/tiles.py` quantizes each 32×32 frame to 16 pens and packs
+Phosphor-layout 4bpp planar tiles (MSB-first, 4 planes × 8 bytes =
+32 bytes/tile, matching `atari_system1.rs` `tile_layout`):
+
+- Pen 0 transparent; 1-7 grays (`#B0B0B0` ... `#505050`); 8-11 engine
+  panels, assigned per connected component by angle around the center so
+  palette cycling pens 8-11 reads as a traveling chase light; 12-15
+  reserved.
+- Each frame = 4×4 tiles row-major, 16 tiles/frame, 37 × 16 = 592 tiles
+  (18,944 bytes).
+- `saucer_frame_tile[f][p]`: frame 0 = flat, 1-18 = bank L1 000...340,
+  19-36 = bank L2 000...340; tile code = f × 16 + p.
+- `saucer_palette[16]`: IRGB-4444 words for MO RAM
+  (`0x100 + palcolor*16 + pen`).
+
+The script round-trip-verifies every tile (decode → compare pens, 0
+mismatches expected) and writes `saucer-decoded-verify-8x.png`, a sheet of
+all 37 frames as decoded from the packed tiles.
+
+## 5. Wiring into the game (not done yet)
+
+Nothing under `src/` or the `Makefile` references the header yet.
+To use it: `#include "saucer_tiles.h"`, DMA the frame's 16 tiles, point the
+frame's tile codes at them, and load `saucer_palette` into the sprite
+palette RAM. Animate banking by stepping frame index with direction/level.
