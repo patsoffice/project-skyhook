@@ -18,8 +18,7 @@ no elevation yet.
 ## Toolchain
 
 A hermetic Nix flake provides `m68k-none-elf-gcc` 16.2.0 (bare metal, no
-libc) on x86_64/aarch64 Linux and macOS. Design notes live in
-[docs/c-toolchain-brief.md](docs/c-toolchain-brief.md).
+libc) on x86_64/aarch64 Linux and macOS.
 
 `-m68010` is mandatory on every invocation: GCC's m68k backend defaults to
 68020 code, and 68020-only instructions trap on the 68010.
@@ -37,15 +36,19 @@ m68k-none-elf-objdump -d /tmp/smoke.o
 .
 ├── flake.nix   # dev shell + cross toolchain (m68k-none-elf)
 ├── flake.lock
-├── test/       # smoke test: freestanding 68010 compile check
-└── docs/       # design notes (toolchain brief)
+├── Makefile    # builds game.elf + game.bin (`nix develop`, then `make`)
+├── sys1.ld     # ROM/RAM layout: vectors at 0, stack $401F00
+├── src/
+│   ├── crt0.S  # vector table, reset, .data/.bss init, trap handler
+│   └── main.c  # VBLANK frame loop, watchdog fed, frame count at $400000
+└── test/       # smoke test: freestanding 68010 compile check
 ```
 
 ## Status
 
-Toolchain route and Phosphor load path verified 2026-12-03. Still open:
-where homebrew code must live (BIOS at `$0400` under analysis), plus the
-crt0, linker script, and image steps in the brief.
+Toolchain verified end to end: the skeleton builds and its image layout
+checks out (vectors at 0, reset at `$400`, nothing in the Slapstic window).
+Next: scrolling tiles.
 
 ## License
 
