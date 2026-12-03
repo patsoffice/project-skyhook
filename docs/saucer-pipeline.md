@@ -75,7 +75,7 @@ Phosphor-layout 4bpp planar tiles (MSB-first, 4 planes × 8 bytes =
   (`0x100 + palcolor*16 + pen`).
 
 The script round-trip-verifies every tile (decode → compare pens, 0
-mismatches expected) and writes `saucer-decoded-verify-8x.png`, a sheet of
+mismatches expected) and writes `build/saucer-decoded-verify-8x.png`, a sheet of
 all 37 frames as decoded from the packed tiles.
 
 ## 5. Wiring into the game (not done yet)

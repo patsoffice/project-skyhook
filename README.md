@@ -43,24 +43,27 @@ contains `use flake`).
 ├── flake.lock
 ├── .envrc      # direnv: auto-enter `nix develop`
 ├── Makefile    # game.elf + game.bin; `make sprites` rebuilds sprite tiles
-├── sys1.ld     # ROM/RAM layout: vectors at 0, stack $401F00
+├── sys1.ld      # cartridge ROM layout: entry at $010000
+├── sys1-bios.ld # minute-BIOS layout: vectors and POST at $0
 ├── src/
-│   ├── crt0.S  # vector table, reset, .data/.bss init, trap handler
+│   ├── bios.S  # minute-BIOS: vectors, RAM clear, jump to cartridge
+│   ├── crt0.S  # cartridge entry, .data/.bss init, trap handler
 │   ├── main.c  # VBLANK frame loop, watchdog fed, frame count at $400000
 │   └── saucer_tiles.h  # generated saucer tiles (do not hand-edit)
 ├── models/     # Blender source: saucer.blend
 ├── renders/    # 37 saucer renders at 256x256 (Blender output)
 ├── frames-32x32/  # downsampled 32x32 frames + previews
-├── tools/      # downsample.py, tiles.py, build_preview.py
+├── tools/      # downsample.py, tiles.py, build_preview.py, checksum.py
 ├── preview/    # saucer.html: self-contained sprite preview
-├── docs/       # saucer-pipeline.md
+├── docs/       # saucer-pipeline.md, system1-bios.md
 └── test/       # smoke test: freestanding 68010 compile check
 ```
 
 ## Status
 
 Toolchain verified end to end: the skeleton builds and its image layout
-checks out (vectors at 0, reset at `$400`, nothing in the Slapstic window).
+checks out (BIOS vectors at 0, cartridge reset at `$10000`, nothing
+in the Slapstic window).
 Next: scrolling tiles.
 
 ## Saucer sprite

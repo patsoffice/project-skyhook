@@ -178,7 +178,10 @@ def main():
                         px[tx*8+x,ty*8+y]=pal_rgb[dec[y][x]]
         sheet.paste(im,((i%6)*32,(i//6)*32))
     sheet=sheet.resize((6*32*8,7*32*8), Image.NEAREST)
-    sheet.save(os.path.join(BASE,"saucer-decoded-verify-8x.png"))
-    print("wrote decoded verification sheet")
+    build_dir=os.path.join(BASE,"build")
+    os.makedirs(build_dir,exist_ok=True)
+    sheet_path=os.path.join(build_dir,"saucer-decoded-verify-8x.png")
+    sheet.save(sheet_path)
+    print("wrote decoded verification sheet:",sheet_path)
 
 if __name__=="__main__": main()

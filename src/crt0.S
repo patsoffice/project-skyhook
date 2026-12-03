@@ -19,6 +19,28 @@ _vectors:
     .long _trap               |  2-255: every other vector traps
     .endr
 
+    | Cartridge header: jump table the BIOS chains through.
+    | $10000 entry, $10006 VBLANK, $1000C/$10012/$10018 spare slots.
+    | Unused slots point at _trap until wired.
+    .section .cart_entry,"ax"
+    .align 2
+    .global _cart_entry
+_cart_entry:
+    jmp _reset
+    jmp _vblank_stub
+    jmp _trap
+    jmp _trap
+    jmp _trap
+
+    | Checksum directory the BIOS walks ($10080): one entry covering
+    | $10000-$2FFFF in 32KB passes, then a zero second long terminator.
+    .section .cartdir,"a"
+    .align 2
+    .global _cart_dir
+_cart_dir:
+    .long 0x10000, 0x2FFFE, 0x4000, 1
+    .long 0, 0, 0, 0
+
     .text
     .align 2
     .global _reset
@@ -54,6 +76,12 @@ zero_done:
 halt:
     move.b #0,0x880001
     bra halt
+
+    | VBLANK stub: the BIOS jumps to the $10006 slot, which lands
+    | here; return so the BIOS acknowledges the interrupt itself.
+    .global _vblank_stub
+_vblank_stub:
+    rts
 
     | Stray exception: record $DEAD at RES+4, then park with dog fed so
     | the harness sees the trap word instead of a reboot.
