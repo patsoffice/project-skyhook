@@ -23,8 +23,12 @@ the cartridge and gets out of the way except for chained interrupts.
   (`$10024`, `$1000C`, `$10018`, `$10012`, in that order) and jumps
   there if nonzero, else `RTE`. Unused slots read as zero on a
   well-formed cartridge, so the default is a plain return.
-- 28: VBLANK handler at `$34A`. Jumps to the cartridge word at `$10006`
-  if nonzero, then acknowledges the interrupt at `$8A0001` and returns.
+- 28: VBLANK handler at `$34A`. Tests the cartridge word at `$10006`:
+  nonzero means jump there and never come back; only a zero slot falls
+  through to the acknowledge at `$8A0001` and `RTE`. So a live slot owns
+  the frame: the cartridge must ack and `RTE` itself (Marble Madness
+  does `CLR.W $8A0000`, then `RTE`). Returning with `RTS` instead pops
+  the frame as an address and faults.
 - 30: handler at `$36C` (sound-response bookkeeping, then `RTE`).
 
 ## POST sequence (from `$466`)
@@ -76,7 +80,7 @@ EEPROM handling.
 | Address | Contents |
 |---|---|---|
 | `$10000` | Primary entry point. The BIOS jumps here flat, twice in the code. |
-| `$10006` | VBLANK handler, called by the BIOS before its IRQ ack. Zero means none. |
+| `$10006` | VBLANK handler, jumped to without return. Acks and `RTE`s itself; zero means none (BIOS acks and returns). |
 | `$1000C`, `$10012`, `$10018` | IRQ handler slots, chained the same way. |
 | `$1001E`, `$10024` | Further slots; `$10024` is also a second BIOS jump target. |
 | `$10080` | Checksum directory (format above). Marble Madness carries one entry covering `$10000-$2FFFF`. |
@@ -97,9 +101,11 @@ real handler, so a zero slot means "no handler" with no extra work.
   and `tools/checksum.py` solves the fixup bytes as part of `make`,
   failing the build on any mismatch.
 - Our VBLANK slot at `$10006` holds a jump to a counter handler in
-  `src/crt0.S` that returns immediately, so the BIOS acknowledges the
-  interrupt itself. `main` unmasks IRQ4 and rides the counter as its
-  frame clock.
+  `src/crt0.S` that acks at `$8A0000` and `RTE`s, owning the frame as
+  the contract requires. `main` unmasks IRQ4 and rides the counter as
+  its frame clock. Our minute-BIOS enforces the same contract (jump,
+  conditional ack), so a handler that merely returns is caught on the
+  shim instead of only on real hardware.
 - The game must not assume RAM contents at entry. Our `.bss` zeroing
   already covers this.
 - Swapping whole cartridges (Marble Madness card for Road Runner card)

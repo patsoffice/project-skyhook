@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "phosphor": {
+      "type": "stdio",
+      "command": "phosphor-mcp"
+    }
+  }
+}

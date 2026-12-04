@@ -77,18 +77,16 @@ halt:
     move.b #0,0x880001
     bra halt
 
-    | VBLANK handler: the BIOS calls the $10006 slot as a
-    | subroutine, then acknowledges the interrupt itself, so return
-    | with RTS (never RTE). Counts frames in vblank_count, saving
-    | the scratch register and flags it clobbers.
+    | VBLANK handler: the BIOS *jumps* to the $10006 slot and never
+    | comes back, so the slot owns the interrupt frame: acknowledge
+    | at $8A0000 and return with RTE, exactly as Marble Madness does.
+    | Counts frames in vblank_count. No registers need saving: nothing
+    | here touches one, and RTE restores the interrupted SR anyway.
     .global _vblank
 _vblank:
-    move.l %d0,-(%sp)
-    move.w %ccr,%d0
     addq.w #1,vblank_count
-    move.w %d0,%ccr
-    move.l (%sp)+,%d0
-    rts
+    clr.w 0x8A0000              | ack VBLANK: any access clears the latch
+    rte
 
     | Stray exception: record $DEAD at RES+4, then park with dog fed so
     | the harness sees the trap word instead of a reboot.

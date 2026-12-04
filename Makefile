@@ -86,12 +86,17 @@ gfx: $(GFX_ROM) $(PROM_BIN)
 
 # skyhook.zip for the Phosphor ROM path: shim BIOS, cartridge, tile ROM,
 # mapping PROMs, flat names matching the wrapper manifest. Deterministic.
+# With MAME_ZIP pointing at a Marble set, the real motherboard BIOS dumps
+# ship in the same zip beside the shim (the wrapper prefers them by CRC).
+# The dumps stay out of the repo; only this local path points at them.
+# Changing MAME_ZIP does not retrigger the zip: rm build/skyhook.zip first.
+MAME_ZIP ?=
 ZIP = $(BUILD)/skyhook.zip
 
 package: $(ZIP)
 
 $(ZIP): $(BIOS_BIN) $(BIN) $(GFX_ROM) $(PROM_BIN) tools/package.py | $(BUILD)
-	python3 tools/package.py
+	python3 tools/package.py $(if $(MAME_ZIP),--mame-zip $(MAME_ZIP))
 
 sprites: frames tiles
 

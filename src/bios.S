@@ -4,8 +4,9 @@
 |
 | Lives at $000000-$007FFF (32K). Vectors, watchdog pet, work RAM
 | clear, then an absolute jump to the cartridge entry at $010000.
-| Vector 28 chains VBLANK (IRQ4) through the cartridge $10006 slot
-| and acknowledges at $8A0001, as the real BIOS does.
+| Vector 28 jumps VBLANK (IRQ4) through the cartridge $10006 slot
+| when nonzero, and acks at $8A0001 plus RTEs when empty, as the
+| real BIOS does. A live slot owns the frame: it acks and RTEs.
 | Real 136032 motherboard ROMs provide the same contract on hardware
 | (plus RAM/ROM self-tests); this shim stands in where dumps cannot
 | be committed. Behavior-compatible on purpose: the game cannot tell
@@ -46,19 +47,17 @@ zero_ram:
     move.l #0x10000,%a0       | cartridge entry: first byte of cart .text
     jmp (%a0)                 | hand off to the daughterboard
 
-    | VBLANK (IRQ4) handler, mirroring the real BIOS contract: call
-    | the cartridge $10006 slot if nonzero, acknowledge the interrupt
-    | at $8A0001, return from the exception. The cartridge returns
-    | with RTS, so the ack runs here, not there.
+    | VBLANK (IRQ4) handler, mirroring the real BIOS contract: jump
+    | to the cartridge $10006 slot if nonzero, and only acknowledge
+    | at $8A0001 plus RTE when the slot is empty. A nonzero slot owns
+    | the frame: it acks and RTEs itself, and this code never regains
+    | control. No registers touched on either path.
     .align 2
     .global _bios_vblank
 _bios_vblank:
-    movem.l %d0/%a0,-(%sp)
-    move.l #0x10006,%a0       | cartridge VBLANK slot
-    tst.l (%a0)
+    tst.l 0x10006             | nonzero slot means a cartridge handler
     beq no_cart_vblank
-    jsr (%a0)                 | ride the slot's jump into the handler
+    jmp 0x10006               | ride the slot's jump; it acks and RTEs
 no_cart_vblank:
-    movem.l (%sp)+,%d0/%a0
     move.b #0,0x8A0001        | ack: any access clears the latch
     rte

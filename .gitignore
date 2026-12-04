@@ -7,3 +7,7 @@ __pycache__/
 *.blend1
 # Compiled game output (make build/); rebuild with make
 build/
+# Local MCP server lockfile (machine-specific, never commit).
+# The harness currently writes it with a double-dot prefix.
+.mcp.json.lock
+..mcp.json.lock
