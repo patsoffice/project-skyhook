@@ -29,7 +29,7 @@ Name mapping (renders/ -> frames-32x32/):
   saucer_flat.png            -> flat-32x32.png
   saucer_flat-<hash>.png     -> flat-32x32.png (Blender/MCP export suffix)
   saucer_bank_l1_000.png     -> bank_l1_000-32x32.png
-  saucer_bank_l2_340.png     -> bank_l2_340-32x32.png
+  saucer_bank_l5_340.png     -> bank_l5_340-32x32.png
 Files with no angle suffix (saucer_bank_l1.png, etc.) and non-square
 renders are skipped — those were the old 256x128 test renders.
 
@@ -45,7 +45,7 @@ DST = sys.argv[2] if len(sys.argv) > 2 else os.path.join(BASE, "frames-32x32")
 def frame_name(fn):
     if re.match(r"saucer_flat(-\w+)?\.png$", fn):
         return "flat"
-    m = re.match(r"saucer_(bank_l[12]_\d{3})\.png$", fn)
+    m = re.match(r"saucer_(bank_l[0-9]_\d{3})\.png$", fn)
     return m.group(1) if m else None
 
 def main():

@@ -108,15 +108,18 @@ ORDER = (
     ["flat"]
     + [f"bank_l1_{a:03d}" for a in range(0, 360, 20)]
     + [f"bank_l2_{a:03d}" for a in range(0, 360, 20)]
+    + [f"bank_l3_{a:03d}" for a in range(0, 360, 20)]
+    + [f"bank_l4_{a:03d}" for a in range(0, 360, 20)]
+    + [f"bank_l5_{a:03d}" for a in range(0, 360, 20)]
 )
 
 
 def decode_header_pens():
-    """Decode the 592 packed tiles in src/saucer_tiles.h back to pen rows."""
+    """Decode the 1456 packed tiles in src/saucer_tiles.h back to pen rows."""
     with open(HEADER) as f:
         text = f.read()
     tiles = re.findall(r"\{((?:0x[0-9a-f]{2},?\s*)+)\}", text)
-    assert len(tiles) == 592, len(tiles)
+    assert len(tiles) == 1456, len(tiles)
     out = []
     for t in tiles:
         raw = bytes(int(b, 16) for b in re.findall(r"0x([0-9a-f]{2})", t))
@@ -159,7 +162,7 @@ HTML_HEAD = """<!DOCTYPE html>
 <figure>
 <canvas id="saucer" width="32" height="32" role="img"
   aria-label="Saucer sprite, frame flat"></canvas>
-<figcaption>Renders the actual quantized tile pens from saucer_tiles.h \u2014 37 frames, 592 tiles, round-trip verified with zero mismatches.</figcaption>
+<figcaption>Renders the actual quantized tile pens from saucer_tiles.h \u2014 91 frames, 1456 tiles, round-trip verified with zero mismatches.</figcaption>
 </figure>
 <div class="controls">
   <button id="rollBtn" type="button">Pause roll</button>
@@ -167,6 +170,9 @@ HTML_HEAD = """<!DOCTYPE html>
     <button type="button" data-bank="flat" aria-pressed="true">Flat</button>
     <button type="button" data-bank="l1" aria-pressed="false">L1</button>
     <button type="button" data-bank="l2" aria-pressed="false">L2</button>
+    <button type="button" data-bank="l3" aria-pressed="false">L3</button>
+    <button type="button" data-bank="l4" aria-pressed="false">L4</button>
+    <button type="button" data-bank="l5" aria-pressed="false">L5</button>
   </div>
   <label>Direction <input id="dir" type="range" min="0" max="340" step="20" value="0">
     <span id="dirVal">0</span></label>
@@ -196,8 +202,12 @@ const chaseVal = document.getElementById('chaseVal');
 const bankBtns = Array.from(document.querySelectorAll('[data-bank]'));
 
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const L1 = ORDER.slice(1, 19), L2 = ORDER.slice(19, 37);
-const ROLL_SEQ = ['flat'].concat(L1, L2, L1.slice().reverse());
+const L1 = ORDER.slice(1, 19), L2 = ORDER.slice(19, 37),
+      L3 = ORDER.slice(37, 55), L4 = ORDER.slice(55, 73),
+      L5 = ORDER.slice(73, 91);
+const ROLL_SEQ = ['flat'].concat(L1, L2, L3, L4, L5,
+  L4.slice().reverse(), L3.slice().reverse(),
+  L2.slice().reverse(), L1.slice().reverse());
 
 let state = { bank: 'flat', dir: 0 };
 let currentName = 'flat';
@@ -305,7 +315,7 @@ def main():
         pens, _ = quantize_frame(im)
         frames[name] = "".join(f"{pens[y][x]:x}" for y in range(32) for x in range(32))
 
-    assert sorted(frames) == sorted(ORDER) and len(frames) == 37, "frame set mismatch"
+    assert sorted(frames) == sorted(ORDER) and len(frames) == 91, "frame set mismatch"
     for name, hx in frames.items():
         assert len(hx) == 1024 and all(c in "0123456789abcdef" for c in hx), name
 

@@ -37,19 +37,21 @@ bank direction is rendered separately, never mirrored (mirroring would
 flip the shading).
 
 Posing: bank *toward* movement direction θ by φ about the horizontal axis
-(−sinθ, cosθ, 0) via axis-angle on the `Saucer` empty. Flat + 12° (level 1)
-+ 24° (level 2), 18 directions each in 20° steps (000...340).
+(−sinθ, cosθ, 0) via axis-angle on the `Saucer` empty. Flat + 3° (level 1)
++ 6° (level 2) + 9° (level 3) + 12° (level 4) + 15° (level 5),
+18 directions each in 20° steps (000...340). Rendered by
+`tools/render_saucer_banks.py` headless from Blender.
 
 Render: Blender Workbench, flat light, MATERIAL color, no shadows,
 transparent film, 256×256 RGBA PNG.
 
-## 2. Renders: `renders/` (37 files)
+## 2. Renders: `renders/` (91 files)
 
-`saucer_flat.png`, `saucer_bank_l1_000.png` ... `saucer_bank_l1_340.png`,
-`saucer_bank_l2_000.png` ... `saucer_bank_l2_340.png`. Checked in at full
+`saucer_flat.png` plus `saucer_bank_l{1..5}_000.png` ...
+`saucer_bank_l{1..5}_340.png`. Checked in at full
 resolution so the downsample step is reproducible.
 
-## 3. Frames: `frames-32x32/` (37 + previews)
+## 3. Frames: `frames-32x32/` (91 + previews)
 
 `tools/downsample.py`: PIL resize 256×256 → 32×32 with `Image.LANCZOS`
 (averages pixels so thin panels survive; NEAREST drops them at 8:1).
@@ -67,19 +69,20 @@ Phosphor-layout 4bpp planar tiles (MSB-first, 4 planes × 8 bytes =
   panels, assigned per connected component by angle around the center so
   palette cycling pens 8-11 reads as a traveling chase light; 12-15
   reserved.
-- Each frame = 4×4 tiles column-major, 16 tiles/frame, 37 × 16 = 592
-  tiles (18,944 bytes). Column-major because a motion object stacks
+- Each frame = 4×4 tiles column-major, 16 tiles/frame, 91 × 16 = 1456
+  tiles (46,592 bytes). Column-major because a motion object stacks
   consecutive codes downward: one column is one height-4 entry, so a
   32x32 sprite costs 4 MOBs out of the 64-entry bank.
-- `saucer_frame_tile[f][p]`: frame 0 = flat, 1-18 = bank L1 000...340,
-  19-36 = bank L2 000...340; tile code = f × 16 + c × 4 + r for grid
+- `saucer_frame_tile[f][p]`: frame 0 = flat, 1-18 = L1, 19-36 = L2,
+  37-54 = L3, 55-72 = L4, 73-90 = L5 (000...340 within each bank);
+  tile code = f × 16 + c × 4 + r for grid
   position p = r × 4 + c. Column c alone draws at base f × 16 + c × 4.
 - `saucer_palette[16]`: IRGB-4444 words for MO RAM
   (`0x100 + palcolor*16 + pen`).
 
 The script round-trip-verifies every tile (decode → compare pens, 0
 mismatches expected) and writes `build/saucer-decoded-verify-8x.png`, a sheet of
-all 37 frames as decoded from the packed tiles.
+all 91 frames as decoded from the packed tiles.
 
 ## 5. Wiring into the game (frame 0 done, rest open)
 
