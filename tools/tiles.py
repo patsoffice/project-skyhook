@@ -185,11 +185,15 @@ def main():
         f.write(gfx)
     print("wrote", gfx_path, len(gfx), "bytes")
     # Fixed mapping PROMs: every entry in both halves addresses gfx bank 1
-    # at 4bpp, colour 0, code offset 0, so a motion-object tile code equals
-    # the w1 low byte the game writes. Playfield half first (prom1 @ 0x000,
-    # prom2 @ 0x200), motion-object half (prom1 @ 0x100, prom2 @ 0x300).
+    # at 4bpp, colour 0. The motion-object word-1 high byte selects the
+    # lookup, whose 4-bit code offset becomes the tile code high bits:
+    # lookup 0 covers codes 0-255, lookup 1 covers 256-511, so the game
+    # writes full tile codes and the hardware splits them. Playfield half
+    # first (prom1 @ 0x000, prom2 @ 0x200), motion-object half
+    # (prom1 @ 0x100, prom2 @ 0x300).
     prom = bytearray(0x400)
     prom[0x200:0x400] = b"\x0f" * 0x200
+    prom[0x100 + 1] = 0x01  # MO lookup 1: bank 1, colour 0, code offset 1
     prom_path = os.path.join(BASE, "build", "saucer_prom.bin")
     with open(prom_path, "wb") as f:
         f.write(prom)

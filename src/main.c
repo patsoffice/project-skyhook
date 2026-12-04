@@ -7,11 +7,14 @@
  * work RAM ($400000 block, test-ROM convention), and strobes the watchdog
  * once per frame, so a dead display reboots the board. First observed
  * frame sets MAGIC.
- * Draws the flat saucer frame (frame 0 of src/saucer_tiles.h) as 4
- * height-4 motion objects in a 4-wide arrangement, with its palette
- * loaded into the sprite palette bank. The tile pixels themselves live
- * in the cartridge graphics ROMs, which the probe stands in for via
- * the board's load_gfx entry point until those ROMs exist.
+ * Draws the saucer as 4 height-4 motion objects in a 4-wide
+ * arrangement, with its palette loaded into the sprite palette bank.
+ * Each frame the loop flies the plan (sit level, bank to L1,
+ * rotate through the bank angles forever) and chases the four engine
+ * shades around pens 8-11. The tile
+ * pixels themselves live in the cartridge graphics ROMs, which the
+ * probe stands in for via the board's load_gfx entry point until
+ * those ROMs exist.
  */
 
 #include "saucer_tiles.h"
@@ -31,9 +34,23 @@
 #define MAGIC 0x5A5AU
 
 /* Flat saucer frame and its 32x32 placement, top-left based. */
-#define SAUCER_FRAME 0
 #define SAUCER_X 152
 #define SAUCER_Y 104
+
+/* Engine chase: pens 8-11 hold the amber engine panels; rotating the
+ * four shades among the pens each 4 frames reads as running lights. */
+#define ENGINE_FIRST 8
+#define CHASE_SHIFT 2
+
+/* Flight plan, one step each 3 frames (indices into
+ * saucer_frame_tile: 0 is flat, 1-18 bank L1 000-340). Sit level
+ * briefly, bank to L1, then rotate through the 18 angles forever.
+ * Counters only: / and % pull in libgcc divide routines, and this
+ * toolchain's libgcc holds 68020-only instructions (a BSR.L in
+ * __umodsi3) that trap the 68010 and reboot-loop the board. */
+#define BANK_HOLD 3
+#define LEVEL_STEPS 10
+#define BANK_MAX 18
 
 /* Bumped by the VBLANK handler in crt0.S, once per interrupt. */
 volatile unsigned short vblank_count;
@@ -90,16 +107,43 @@ static void init_saucer(void)
         /* X field: xpos = (w2 >> 5) mod 512. Bit 15 clear: low priority. */
         unsigned short w2 = (unsigned short)((x & 0x1FFU) << 5);
         mo_word(c, 0, w0);
-        mo_word(c, 1, (unsigned short)(SAUCER_FRAME * 16 + c * 4));
+        mo_word(c, 1, saucer_frame_tile[0][c]);
         mo_word(c, 2, w2);
         mo_word(c, 3, (unsigned short)(c + 1 < 4 ? c + 1 : c));
     }
+}
+
+/* Point the 4 column entries at frame f's tiles (column-major codes,
+ * one entry per column). Same store shape as init_saucer, which the
+ * hardware run already proves. */
+static void set_bank(unsigned int f)
+{
+    unsigned int c;
+
+    for (c = 0; c < 4; c++)
+        mo_word(c, 1, saucer_frame_tile[f][c]);
+}
+
+/* Rotate the four engine shades one step. Unrolled like the initial
+ * load: absolute destinations, so no shared-register hazard. */
+static void chase_step(unsigned int phase)
+{
+    PAL_RAM[MO_PAL_BASE + 8] = saucer_palette[ENGINE_FIRST + ((0 + phase) & 3)];
+    PAL_RAM[MO_PAL_BASE + 9] = saucer_palette[ENGINE_FIRST + ((1 + phase) & 3)];
+    PAL_RAM[MO_PAL_BASE + 10] = saucer_palette[ENGINE_FIRST + ((2 + phase) & 3)];
+    PAL_RAM[MO_PAL_BASE + 11] = saucer_palette[ENGINE_FIRST + ((3 + phase) & 3)];
 }
 
 int main(void)
 {
     unsigned int frame = 0;
     unsigned short last;
+    unsigned int last_bank = 0;
+    unsigned int last_chase = 0;
+    unsigned int hold = 0;
+    unsigned int level = 1;
+    unsigned int level_count = 0;
+    unsigned int ang = 0;
 
     RES_MAGIC = 0;
     RES_FRAME = 0;
@@ -123,6 +167,36 @@ int main(void)
         RES_IRQ = vblank_count;
         if (frame == 0)
             RES_MAGIC = MAGIC;
+        /* Flight plan: level, bank to L1, rotate forever. Engine
+         * chase, one step each 4 frames. Both only touch hardware
+         * on change. */
+        {
+            unsigned int bank;
+            unsigned int chase = (frame >> CHASE_SHIFT) & 3;
+
+            hold++;
+            if (hold >= BANK_HOLD) {
+                hold = 0;
+                if (level) {
+                    if (++level_count >= LEVEL_STEPS) {
+                        level = 0;
+                        ang = 1;
+                    }
+                } else if (++ang > BANK_MAX) {
+                    ang = 1;
+                }
+            }
+            bank = level ? 0 : ang;
+
+            if (bank != last_bank) {
+                set_bank(bank);
+                last_bank = bank;
+            }
+            if (chase != last_chase) {
+                chase_step(chase);
+                last_chase = chase;
+            }
+        }
         frame++;
     }
 }
