@@ -9,9 +9,9 @@
  * frame sets MAGIC.
  * Draws the saucer as 4 height-4 motion objects in a 4-wide
  * arrangement, with its palette loaded into the sprite palette bank.
- * Each frame the loop flies the plan (sit level, bank to L1,
- * rotate through the bank angles forever) and chases the four engine
- * shades around pens 8-11. The tile
+ * Each frame the loop flies the plan (climb the banks at one
+ * heading, back down, then the same on the opposite heading) and
+ * chases the four engine shades around pens 8-11. The tile
  * pixels themselves live in the cartridge graphics ROMs, which the
  * probe stands in for via the board's load_gfx entry point until
  * those ROMs exist.
@@ -42,15 +42,23 @@
 #define ENGINE_FIRST 8
 #define CHASE_SHIFT 2
 
-/* Flight plan, one step each 3 frames (indices into
- * saucer_frame_tile: 0 is flat, 1-18 bank L1 000-340). Sit level
- * briefly, bank to L1, then rotate through the 18 angles forever.
+/* Flight plan, one step each 12 frames (indices into
+ * saucer_frame_tile). Climb the banks step by step, then back down,
+ * then the same on the opposite heading: level, L1-L5 at 080, back
+ * down to level, then L1-L5 at 260, back down to level, repeat.
  * Counters only: / and % pull in libgcc divide routines, and this
  * toolchain's libgcc holds 68020-only instructions (a BSR.L in
  * __umodsi3) that trap the 68010 and reboot-loop the board. */
-#define BANK_HOLD 3
-#define LEVEL_STEPS 10
-#define BANK_MAX 18
+#define STEP_HOLD 12
+#define SEQ_LEN 20
+static const unsigned char seq[SEQ_LEN] = {
+    0,
+    5, 23, 41, 59, 77,
+    59, 41, 23, 5,
+    0,
+    14, 32, 50, 68, 86,
+    68, 50, 32, 14
+};
 
 /* Bumped by the VBLANK handler in crt0.S, once per interrupt. */
 volatile unsigned short vblank_count;
@@ -141,9 +149,7 @@ int main(void)
     unsigned int last_bank = 0;
     unsigned int last_chase = 0;
     unsigned int hold = 0;
-    unsigned int level = 1;
-    unsigned int level_count = 0;
-    unsigned int ang = 0;
+    unsigned int step = 0;
 
     RES_MAGIC = 0;
     RES_FRAME = 0;
@@ -167,26 +173,22 @@ int main(void)
         RES_IRQ = vblank_count;
         if (frame == 0)
             RES_MAGIC = MAGIC;
-        /* Flight plan: level, bank to L1, rotate forever. Engine
-         * chase, one step each 4 frames. Both only touch hardware
-         * on change. */
+        /* Flight plan: level, banked left, level, banked right,
+         * repeat. Engine chase, one step each 4 frames. Both only
+         * touch hardware on change. Counters instead of / and %
+         * keep the loop free of helper calls. */
         {
             unsigned int bank;
             unsigned int chase = (frame >> CHASE_SHIFT) & 3;
 
             hold++;
-            if (hold >= BANK_HOLD) {
+            if (hold >= STEP_HOLD) {
                 hold = 0;
-                if (level) {
-                    if (++level_count >= LEVEL_STEPS) {
-                        level = 0;
-                        ang = 1;
-                    }
-                } else if (++ang > BANK_MAX) {
-                    ang = 1;
-                }
+                step++;
+                if (step >= SEQ_LEN)
+                    step = 0;
             }
-            bank = level ? 0 : ang;
+            bank = seq[step];
 
             if (bank != last_bank) {
                 set_bank(bank);
