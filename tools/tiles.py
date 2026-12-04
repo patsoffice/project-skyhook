@@ -21,10 +21,13 @@ matching Phosphor atari_system1.rs tile_layout (char_increment 64 bits).
 Frames: flat + bank_l1_000..340 .. bank_l5_000..340 (18 dirs x 5 levels,
 3/6/9/12/15 deg). Each frame: 4 across x 4 down = 16 tiles in
 column-major order (down one column, then the next). Total 91*16 = 1456
-tiles. Column-major because a
+tiles, plus 4 pre-rendered 160x160 iso panels (20x20 tiles each, packed
+row-major) = 3056 packed. Column-major because a
 System 1 motion object is one tile wide and stacks consecutive codes
 downward, so one column (codes f*16+c*4 .. f*16+c*4+3) is one height-4
 entry and a 32x32 sprite costs 4 MOBs instead of 16.
+Panels are baked by tools/render_panels.py (Blender, same 2:1 iso camera
+as the saucer): plinth plus 18x18 text grid per panel, 4 panels.
 """
 from PIL import Image
 import os, math
@@ -126,6 +129,36 @@ def main():
         frame_tiles[name]=tiles
         all_tiles.extend(tiles)
         stats.append((name, ncomp, len(set(p for row in pens for p in row))))
+    NSAUCER = len(all_tiles)
+    # Pre-rendered iso panels: 160x160 RGBA renders, one 20x20 tile grid
+    # each, packed row-major (game blits panel i at base + i*400 + r*20+c).
+    # Nearest grey wins; alpha < 128 stays pen 0 (transparent).
+    PANELS = [f'panel_{i}-160x160.png' for i in range(4)]
+    panel_grids = []
+    panel_tiles = []
+    for name in PANELS:
+        im = Image.open(os.path.join(FRAMES_DIR, name)).convert('RGBA')
+        assert im.size == (160, 160), (name, im.size)
+        px = im.load()
+        pens = [[0] * 160 for _ in range(160)]
+        for y in range(160):
+            for x in range(160):
+                r, g, b, a = px[x, y]
+                pens[y][x] = 0 if a < 128 else nearest_grey_pen(r, g, b)
+        panel_grids.append(pens)
+        for ty in range(20):
+            for tx in range(20):
+                t = bytearray()
+                for plane in range(4):
+                    for yy in range(8):
+                        bb = 0
+                        for xx in range(8):
+                            if (pens[ty * 8 + yy][tx * 8 + xx] >> plane) & 1:
+                                bb |= 1 << (7 - xx)
+                        t.append(bb)
+                panel_tiles.append(bytes(t))
+    all_tiles.extend(panel_tiles)
+    assert len(all_tiles) == NSAUCER + 4 * 400, len(all_tiles)
     # round-trip verify: decode every tile and compare pens
     bad=0
     for name, _ in FRAMES:
@@ -137,6 +170,15 @@ def main():
                 for y in range(8):
                     for x in range(8):
                         if dec[y][x]!=pens[ty*8+y][tx*8+x]: bad+=1
+    for pi, pens in enumerate(panel_grids):
+        base = NSAUCER + pi * 400
+        for ty in range(20):
+            for tx in range(20):
+                dec = decode_tile(all_tiles[base + ty * 20 + tx])
+                for y in range(8):
+                    for x in range(8):
+                        if dec[y][x] != pens[ty * 8 + y][tx * 8 + x]:
+                            bad += 1
     print(f"frames={len(FRAMES)} tiles={len(all_tiles)} bytes={len(all_tiles)*32} roundtrip_mismatches={bad}")
     for name, ncomp, npens in stats: print(f"  {name}: engine_panels={ncomp} pens_used={npens}")
     # emit C header
@@ -149,7 +191,7 @@ def main():
         f.write("#pragma once\n#include <stdint.h>\n\n")
         f.write("#define SKYHOOK_SAUCER_FRAMES 91\n#define SKYHOOK_SAUCER_TILES_PER_FRAME 16\n#define SKYHOOK_SAUCER_TILES 1456\n\n")
         f.write("static const uint8_t saucer_tiles[SKYHOOK_SAUCER_TILES][32] = {\n")
-        for i,t in enumerate(all_tiles):
+        for i,t in enumerate(all_tiles[:NSAUCER]):
             f.write("  {"+", ".join(f"0x{b:02x}" for b in t)+"},\n")
         f.write("};\n\n")
         f.write("/* Frame order: 0=flat, 1-18=L1, 19-36=L2, 37-54=L3, 55-72=L4,\n")
@@ -167,16 +209,28 @@ def main():
                  8:0xFDC8,9:0xFCB6,10:0xFA95,11:0xF963,12:0x0000,13:0x0000,14:0x0000,15:0xFEEE}
         f.write("static const uint16_t saucer_palette[16] = {\n  ")
         f.write(", ".join(f"0x{palette[p]:04x}" for p in range(16)))
-        f.write("\n};\n")
+        f.write("\n};\n\n")
+        f.write("/* Iso tilemap panels: pre-rendered 160x160 RGBA art, packed\n")
+        f.write("   row-major, 20x20 8x8 tiles per panel. Tile code for panel p,\n")
+        f.write("   grid row r, grid col c is SKYHOOK_PANEL_BASE + p*400 + r*20+c.\n")
+        f.write("   Pens follow the saucer map (0 transparent, 1-7 greys). */\n")
+        f.write("#define SKYHOOK_PANEL_BASE %d\n" % NSAUCER)
+        f.write("#define SKYHOOK_PANELS 4\n")
+        f.write("#define SKYHOOK_PANEL_TILES 400\n\n")
+        f.write("static const uint8_t saucer_panel_tiles[SKYHOOK_PANELS * SKYHOOK_PANEL_TILES][32] = {\n")
+        for t in all_tiles[NSAUCER:]:
+            f.write("  {"+", ".join(f"0x{b:02x}" for b in t)+"},\n")
+        f.write("};\n")
     print("wrote", OUT_H)
     # Board-layout graphics ROM for the Phosphor skyhook wrapper (and the
     # bring-up probe): plane p at p * 0x10000, tile t at +t * 8 within the
-    # plane, matching tile_layout / TILE_PLANES_4. Bank 1 holds the 1456
-    # saucer tiles; the rest decodes as pen 0. Bits are stored inverted,
-    # MAME chip order: the wrapper inverts on load like the Marble tiles,
-    # so the file must NOT be pre-inverted here. Fill is 0xFF, which
-    # decodes to pen 0 (transparent) after the wrapper's invert, so any
-    # tile code past the 1456 saucer tiles renders nothing.
+    # plane, matching tile_layout / TILE_PLANES_4. Bank 1 holds the saucer
+    # tiles followed by the iso panel tiles; the rest decodes as pen 0.
+    # Bits are stored inverted, MAME chip order: the wrapper inverts on
+    # load like the Marble tiles, so the file must NOT be pre-inverted
+    # here. Fill is 0xFF, which decodes to pen 0 (transparent) after the
+    # wrapper's invert, so any tile code past the packed tiles renders
+    # nothing.
     gfx = bytearray(b"\xff" * (4 * 0x10000))
     for t, tile in enumerate(all_tiles):
         for p in range(4):
@@ -187,17 +241,19 @@ def main():
         f.write(gfx)
     print("wrote", gfx_path, len(gfx), "bytes")
     # Fixed mapping PROMs: every entry in both halves addresses gfx bank 1
-    # at 4bpp, colour 0. The motion-object word-1 high byte selects the
-    # lookup, whose 4-bit code offset becomes the tile code high bits.
-    # The 1456 tiles span six 256-code pages, so lookups 1-5 carry code
-    # offsets 1-5 while lookup 0 stays offset 0; the game writes full
-    # tile codes and the hardware splits them. Playfield half first
+    # at 4bpp, colour 0. The word high byte selects the lookup, whose
+    # 4-bit code offset becomes the tile code high bits; the game writes
+    # full tile codes and the hardware splits them. Playfield half first
     # (prom1 @ 0x000, prom2 @ 0x200), motion-object half
-    # (prom1 @ 0x100, prom2 @ 0x300).
+    # (prom1 @ 0x100, prom2 @ 0x300). The playfield half is mirrored at
+    # +0x80 for the tile-bank-1 bankselect setting.
     prom = bytearray(0x400)
     prom[0x200:0x400] = b"\x0f" * 0x200
-    for page in range(1, 6):
-        prom[0x100 + page] = page  # MO lookups 1-5: bank 1, colour 0
+    maxpage = (len(all_tiles) - 1) >> 8
+    for page in range(1, maxpage + 1):
+        prom[0x100 + page] = page  # MO lookups: bank 1, colour 0
+        prom[0x000 + page] = page  # playfield lookups
+        prom[0x080 + page] = page  # playfield, tile bank 1 selected
     prom_path = os.path.join(BASE, "build", "saucer_prom.bin")
     with open(prom_path, "wb") as f:
         f.write(prom)

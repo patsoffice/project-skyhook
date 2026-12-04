@@ -68,13 +68,18 @@ $(BUILD):
 # (Pillow ships in the dev environment).
 RENDER_PNGS := renders/saucer_flat.png $(wildcard renders/saucer_bank_l?_???.png)
 FRAMES_32 := $(patsubst renders/saucer_%.png,frames-32x32/%-32x32.png,$(RENDER_PNGS))
+PANEL_RENDERS := $(wildcard renders/panel_?.png)
+PANEL_FRAMES := $(patsubst renders/panel_%.png,frames-32x32/panel_%-160x160.png,$(PANEL_RENDERS))
 
-frames: $(FRAMES_32)
+frames: $(FRAMES_32) $(PANEL_FRAMES)
 
 frames-32x32/%-32x32.png: renders/saucer_%.png tools/downsample.py
 	python3 tools/downsample.py
 
-src/saucer_tiles.h: $(FRAMES_32) tools/tiles.py
+frames-32x32/panel_%-160x160.png: renders/panel_%.png tools/downsample.py
+	python3 tools/downsample.py
+
+src/saucer_tiles.h: $(FRAMES_32) $(PANEL_FRAMES) tools/tiles.py
 	python3 tools/tiles.py
 
 tiles: src/saucer_tiles.h

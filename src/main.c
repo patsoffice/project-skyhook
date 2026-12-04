@@ -11,10 +11,12 @@
  * arrangement, with its palette loaded into the sprite palette bank.
  * Each frame the loop flies the plan (climb the banks at one
  * heading, back down, then the same on the opposite heading) and
- * chases the four engine shades around pens 8-11. The tile
- * pixels themselves live in the cartridge graphics ROMs, which the
- * probe stands in for via the board's load_gfx entry point until
- * those ROMs exist.
+ * chases the four engine shades around pens 8-11.
+ * Draws the tilemap into playfield RAM: 2x2 pre-rendered iso panels
+ * of 20x20 cells, scrolling slowly through the 512x512 playfield.
+ * Tile pixels live in the cartridge graphics ROMs, which the probe
+ * stands in for via the board's
+ * load_gfx entry point until those ROMs exist.
  */
 
 #include "saucer_tiles.h"
@@ -27,9 +29,25 @@
 
 #define MO_RAM  ((volatile unsigned short *)0xA02000U)
 #define PAL_RAM ((volatile unsigned short *)0xB00000U)
+#define PF_RAM  ((volatile unsigned short *)0xA00000U)
 
 /* Motion-object palette bank: index 0x100 + pen. */
 #define MO_PAL_BASE 0x100U
+
+/* Playfield palette bank: index 0x200 + pen. */
+#define PF_PAL_BASE 0x200U
+
+#define XSCROLL (*(volatile unsigned short *)0x800000U)
+#define YSCROLL (*(volatile unsigned short *)0x820000U)
+
+/* Tilemap: 2x2 pre-rendered iso panels of 20x20 cells, 8-cell
+ * margins and gutters. 8 + 20 + 8 + 20 + 8 = 64. Panel origins,
+ * top-left based. Panels are baked by tools/render_panels.py
+ * (Blender, same 2:1 iso camera as the saucer); the game just blits
+ * each panel's 20x20 tile block. Tile code for panel p, grid row r,
+ * grid col c is SKYHOOK_PANEL_BASE + p*400 + r*20 + c. */
+static const unsigned char sq_ox[4] = { 8, 36, 8, 36 };
+static const unsigned char sq_oy[4] = { 8, 8, 36, 36 };
 
 #define MAGIC 0x5A5AU
 
@@ -121,6 +139,43 @@ static void init_saucer(void)
     }
 }
 
+/* Playfield tile word: high byte selects the PROM lookup (code page),
+ * low byte is the code within the page. Panels live past tile 1455,
+ * so their words carry pages 5 and 6. */
+static void pf_put(unsigned int row, unsigned int col, unsigned int code)
+{
+    PF_RAM[row * 64U + col] = (unsigned short)code;
+}
+
+/* Draw the 2x2 tilemap: clear the whole 64x64 playfield to pen 0,
+ * then blit each pre-rendered iso panel into its square. Playfield
+ * palette mirrors the saucer palette so panel greys render as drawn. */
+static void init_tilemap(void)
+{
+    unsigned int i, r, c;
+
+    for (r = 0; r < 64; r++) {
+        for (c = 0; c < 64; c++)
+            pf_put(r, c, 0);
+        pet_dog(); /* clearing 4K cells outlasts slow frames */
+    }
+
+    for (i = 0; i < 16; i++)
+        PAL_RAM[PF_PAL_BASE + i] = saucer_palette[i];
+
+    for (i = 0; i < 4; i++) {
+        unsigned int ox = sq_ox[i];
+        unsigned int oy = sq_oy[i];
+        for (r = 0; r < 20; r++) {
+            for (c = 0; c < 20; c++)
+                pf_put(oy + r, ox + c,
+                       SKYHOOK_PANEL_BASE + i * 400 + r * 20 + c);
+            if ((r & 3) == 0)
+                pet_dog(); /* keep the dog fed while drawing */
+        }
+    }
+}
+
 /* Point the 4 column entries at frame f's tiles (column-major codes,
  * one entry per column). Same store shape as init_saucer, which the
  * hardware run already proves. */
@@ -156,6 +211,7 @@ int main(void)
     RES_IRQ = 0;
 
     init_saucer();
+    init_tilemap();
 
     /* crt0 starts with all levels masked ($2700). VBLANK is IRQ4, so
      * mask 3 lets it (and only levels above it) through. */
@@ -171,6 +227,10 @@ int main(void)
         pet_dog(); /* one strobe per frame; ~8 missed edges reboots */
         RES_FRAME = (unsigned short)frame;
         RES_IRQ = vblank_count;
+        /* Slow diagonal drift of the tilemap through the 512x512
+         * playfield. The map wraps, so this runs forever. */
+        XSCROLL = (unsigned short)((frame >> 2) & 0x1FFU);
+        YSCROLL = (unsigned short)((frame >> 3) & 0x1FFU);
         if (frame == 0)
             RES_MAGIC = MAGIC;
         /* Flight plan: level, banked left, level, banked right,

@@ -30,8 +30,11 @@ Name mapping (renders/ -> frames-32x32/):
   saucer_flat-<hash>.png     -> flat-32x32.png (Blender/MCP export suffix)
   saucer_bank_l1_000.png     -> bank_l1_000-32x32.png
   saucer_bank_l5_340.png     -> bank_l5_340-32x32.png
+  panel_0.png                -> panel_0-160x160.png (iso tilemap panel)
 Files with no angle suffix (saucer_bank_l1.png, etc.) and non-square
 renders are skipped — those were the old 256x128 test renders.
+Sprite frames downsample to 32x32 (plus 8x previews); panels render
+at 320x320 and downsample to 160x160 (20x20 tiles each).
 
 After this, run: python3 tools/tiles.py
 """
@@ -46,7 +49,17 @@ def frame_name(fn):
     if re.match(r"saucer_flat(-\w+)?\.png$", fn):
         return "flat"
     m = re.match(r"saucer_(bank_l[0-9]_\d{3})\.png$", fn)
-    return m.group(1) if m else None
+    if m:
+        return m.group(1)
+    m = re.match(r"(panel_\d)\.png$", fn)
+    if m:
+        return m.group(1)
+    return None
+
+def out_size(name):
+    # Iso panels render big; everything else is a 32x32 sprite frame.
+    return 160 if name.startswith("panel_") else 32
+
 
 def main():
     os.makedirs(DST, exist_ok=True)
@@ -64,12 +77,14 @@ def main():
         if im.size[0] != im.size[1]:
             skipped.append(f"{fn} (non-square {im.size})")
             continue
-        small = im.resize((32, 32), Image.LANCZOS)
-        small.save(os.path.join(DST, f"{name}-32x32.png"))
-        small.resize((256, 256), Image.NEAREST).save(
-            os.path.join(DST, f"{name}-32x32-8x.png"))
+        size = out_size(name)
+        small = im.resize((size, size), Image.LANCZOS)
+        small.save(os.path.join(DST, f"{name}-{size}x{size}.png"))
+        if size == 32:
+            small.resize((256, 256), Image.NEAREST).save(
+                os.path.join(DST, f"{name}-32x32-8x.png"))
         done.append(name)
-    print(f"downsampled {len(done)} frames: 256x256 -> 32x32, LANCZOS")
+    print(f"downsampled {len(done)} frames: LANCZOS")
     for n in done:
         print(f"  {n}")
     if skipped:
