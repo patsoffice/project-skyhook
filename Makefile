@@ -23,8 +23,10 @@ BIOS_OBJS = $(BUILD)/bios.o
 BIOS_ELF  = $(BUILD)/bios.elf
 BIOS_BIN  = $(BUILD)/bios.bin
 COMBINED  = $(BUILD)/combined.bin
+GFX_ROM   = $(BUILD)/saucer_gfx.bin
+PROM_BIN  = $(BUILD)/saucer_prom.bin
 
-all: $(ELF) $(BIN) $(COMBINED) sprites preview
+all: $(ELF) $(BIN) $(COMBINED) sprites preview gfx package
 
 $(ELF): $(OBJS) sys1.ld | $(BUILD)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS) $(LDLIBS) -Wl,-Map,$(BUILD)/game.map
@@ -44,6 +46,7 @@ $(BIOS_ELF): $(BIOS_OBJS) sys1-bios.ld | $(BUILD)
 
 $(BIOS_BIN): $(BIOS_ELF)
 	$(OBJCOPY) -O binary $< $@
+	truncate -s 32768 $@
 
 # Flat test image: BIOS at 0, cartridge at $010000, zero-padded gap
 # (a ROM-less board reads zero). Loads through the flat-poke path.
@@ -72,6 +75,24 @@ src/saucer_tiles.h: $(FRAMES_32) tools/tiles.py
 
 tiles: src/saucer_tiles.h
 
+# Board-layout graphics for the Phosphor skyhook wrapper: tile ROM plus
+# mapping PROMs, built for skyhook.zip packaging. tools/tiles.py writes
+# both in one run from the same tile data as the header. Bits are MAME
+# chip order (inverted): the wrapper inverts on load like the Marble tiles.
+$(GFX_ROM) $(PROM_BIN) &: src/saucer_tiles.h tools/tiles.py | $(BUILD)
+	python3 tools/tiles.py
+
+gfx: $(GFX_ROM) $(PROM_BIN)
+
+# skyhook.zip for the Phosphor ROM path: shim BIOS, cartridge, tile ROM,
+# mapping PROMs, flat names matching the wrapper manifest. Deterministic.
+ZIP = $(BUILD)/skyhook.zip
+
+package: $(ZIP)
+
+$(ZIP): $(BIOS_BIN) $(BIN) $(GFX_ROM) $(PROM_BIN) tools/package.py | $(BUILD)
+	python3 tools/package.py
+
 sprites: frames tiles
 
 preview/saucer.html: src/saucer_tiles.h tools/build_preview.py
@@ -88,4 +109,4 @@ check: $(ELF)
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all check clean frames tiles sprites preview
+.PHONY: all check clean frames tiles sprites preview gfx package

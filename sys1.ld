@@ -52,8 +52,10 @@ SECTIONS
     *(.vectors)
   }
 
-  /* .data lives in RAM at runtime, loaded from ROM (LMA in ROM). */
-  .data :
+  /* The work-RAM result block $400000-$40000F belongs to the
+   * test-ROM convention (magic, frame, trap, IRQ mirrors); C storage
+   * starts past it so variables never collide with the block. */
+  .data 0x400010 :
   {
     _data_start = .;
     *(.data)

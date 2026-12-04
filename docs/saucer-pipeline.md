@@ -67,10 +67,13 @@ Phosphor-layout 4bpp planar tiles (MSB-first, 4 planes × 8 bytes =
   panels, assigned per connected component by angle around the center so
   palette cycling pens 8-11 reads as a traveling chase light; 12-15
   reserved.
-- Each frame = 4×4 tiles row-major, 16 tiles/frame, 37 × 16 = 592 tiles
-  (18,944 bytes).
+- Each frame = 4×4 tiles column-major, 16 tiles/frame, 37 × 16 = 592
+  tiles (18,944 bytes). Column-major because a motion object stacks
+  consecutive codes downward: one column is one height-4 entry, so a
+  32x32 sprite costs 4 MOBs out of the 64-entry bank.
 - `saucer_frame_tile[f][p]`: frame 0 = flat, 1-18 = bank L1 000...340,
-  19-36 = bank L2 000...340; tile code = f × 16 + p.
+  19-36 = bank L2 000...340; tile code = f × 16 + c × 4 + r for grid
+  position p = r × 4 + c. Column c alone draws at base f × 16 + c × 4.
 - `saucer_palette[16]`: IRGB-4444 words for MO RAM
   (`0x100 + palcolor*16 + pen`).
 
@@ -78,9 +81,12 @@ The script round-trip-verifies every tile (decode → compare pens, 0
 mismatches expected) and writes `build/saucer-decoded-verify-8x.png`, a sheet of
 all 37 frames as decoded from the packed tiles.
 
-## 5. Wiring into the game (not done yet)
+## 5. Wiring into the game (frame 0 done, rest open)
 
-Nothing under `src/` or the `Makefile` references the header yet.
-To use it: `#include "saucer_tiles.h"`, DMA the frame's 16 tiles, point the
-frame's tile codes at them, and load `saucer_palette` into the sprite
-palette RAM. Animate banking by stepping frame index with direction/level.
+`src/main.c` includes the header, loads `saucer_palette` into the
+motion-object palette bank (`0x100 + pen`), and points 4 height-4
+motion-object entries at frame 0's column bases in a 4-wide arrangement
+at (152, 104), chained so the beam's list walk terminates. The tile pixels
+themselves still come from the probe's `load_gfx` stand-in, not from
+cartridge graphics ROMs, which do not exist yet. Next: banking animation
+by stepping the frame index with direction/level, and motion.

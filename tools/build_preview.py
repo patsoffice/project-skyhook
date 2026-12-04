@@ -315,7 +315,8 @@ def main():
     for fi, name in enumerate(ORDER):
         hx = frames[name]
         for p in range(16):
-            dec = header_tiles[fi * 16 + p]
+            # Grid position p is row-major; header tiles are column-major.
+            dec = header_tiles[fi * 16 + (p % 4) * 4 + (p // 4)]
             for y in range(8):
                 for x in range(8):
                     if int(hx[(p // 4 * 8 + y) * 32 + (p % 4) * 8 + x], 16) != dec[y][x]:

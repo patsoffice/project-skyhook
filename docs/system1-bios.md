@@ -96,9 +96,10 @@ real handler, so a zero slot means "no handler" with no extra work.
   emits both: the directory lives in `src/crt0.S` (pinned by `sys1.ld`)
   and `tools/checksum.py` solves the fixup bytes as part of `make`,
   failing the build on any mismatch.
-- Our VBLANK slot at `$10006` holds a jump to a stub that returns
-  immediately, so the BIOS acknowledges the interrupt itself. Point it
-  at a real handler when sprites need frame timing.
+- Our VBLANK slot at `$10006` holds a jump to a counter handler in
+  `src/crt0.S` that returns immediately, so the BIOS acknowledges the
+  interrupt itself. `main` unmasks IRQ4 and rides the counter as its
+  frame clock.
 - The game must not assume RAM contents at entry. Our `.bss` zeroing
   already covers this.
 - Swapping whole cartridges (Marble Madness card for Road Runner card)

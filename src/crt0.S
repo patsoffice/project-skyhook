@@ -27,7 +27,7 @@ _vectors:
     .global _cart_entry
 _cart_entry:
     jmp _reset
-    jmp _vblank_stub
+    jmp _vblank
     jmp _trap
     jmp _trap
     jmp _trap
@@ -77,10 +77,17 @@ halt:
     move.b #0,0x880001
     bra halt
 
-    | VBLANK stub: the BIOS jumps to the $10006 slot, which lands
-    | here; return so the BIOS acknowledges the interrupt itself.
-    .global _vblank_stub
-_vblank_stub:
+    | VBLANK handler: the BIOS calls the $10006 slot as a
+    | subroutine, then acknowledges the interrupt itself, so return
+    | with RTS (never RTE). Counts frames in vblank_count, saving
+    | the scratch register and flags it clobbers.
+    .global _vblank
+_vblank:
+    move.l %d0,-(%sp)
+    move.w %ccr,%d0
+    addq.w #1,vblank_count
+    move.w %d0,%ccr
+    move.l (%sp)+,%d0
     rts
 
     | Stray exception: record $DEAD at RES+4, then park with dog fed so

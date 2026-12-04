@@ -2,54 +2,127 @@
  * Copyright (C) 2026 Patrick Lawrence.
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * Boots to a main loop that rides the VBLANK edge, counts frames into
+ * Boots to a main loop clocked by the VBLANK interrupt (IRQ4, served
+ * through the cartridge $10006 slot by crt0.S), counts frames into
  * work RAM ($400000 block, test-ROM convention), and strobes the watchdog
  * once per frame, so a dead display reboots the board. First observed
  * frame sets MAGIC.
- * No video RAM is touched yet; that comes with the tile POC.
+ * Draws the flat saucer frame (frame 0 of src/saucer_tiles.h) as 4
+ * height-4 motion objects in a 4-wide arrangement, with its palette
+ * loaded into the sprite palette bank. The tile pixels themselves live
+ * in the cartridge graphics ROMs, which the probe stands in for via
+ * the board's load_gfx entry point until those ROMs exist.
  */
 
+#include "saucer_tiles.h"
+
 #define WATCHDOG  (*(volatile unsigned char *)0x880001U)
-#define SWITCHES  (*(volatile unsigned short *)0xF60000U)
-#define VB_MASK   0x0010U
 
 #define RES_MAGIC (*(volatile unsigned short *)0x400000U)
 #define RES_FRAME (*(volatile unsigned short *)0x400002U)
+#define RES_IRQ   (*(volatile unsigned short *)0x400006U)
+
+#define MO_RAM  ((volatile unsigned short *)0xA02000U)
+#define PAL_RAM ((volatile unsigned short *)0xB00000U)
+
+/* Motion-object palette bank: index 0x100 + pen. */
+#define MO_PAL_BASE 0x100U
 
 #define MAGIC 0x5A5AU
+
+/* Flat saucer frame and its 32x32 placement, top-left based. */
+#define SAUCER_FRAME 0
+#define SAUCER_X 152
+#define SAUCER_Y 104
+
+/* Bumped by the VBLANK handler in crt0.S, once per interrupt. */
+volatile unsigned short vblank_count;
 
 static void pet_dog(void)
 {
     WATCHDOG = 0; /* any write clears the counter */
 }
 
-/* VBLANK bit is active low: 0 during the blank.
- * Deliberately no pet inside the waits: if the display stops producing
- * edges, the watchdog reboots the board instead of feeding a wedge. */
-static void wait_vblank(void)
+/* One word of a bank-0 motion-object entry: plane 0 holds Y/height,
+ * plane 1 the tile code, plane 2 X/priority, plane 3 the list link. */
+static void mo_word(unsigned int entry, unsigned int plane, unsigned short v)
 {
-    while ((SWITCHES & VB_MASK) != 0) { }
+    MO_RAM[entry + plane * 0x40U] = v;
 }
 
-static void wait_active(void)
+/* Load the saucer palette and point 4 height-4 entries at the flat
+ * frame's columns in a 4-wide arrangement, chained 0->1->2->3->3 so
+ * the beam's list walk terminates on the last entry. Column-major tile
+ * codes make each column consecutive, so one entry draws a whole column.
+ * Parked offscreen is unnecessary: the unused tail is never visited. */
+static void init_saucer(void)
 {
-    while ((SWITCHES & VB_MASK) == 0) { }
+    /* Unrolled on purpose: any loop with a constant source-to-destination
+     * offset invites GCC to share one register between a postincrement
+     * source and an indexed destination, and on the 68000 that destination
+     * sees the postincremented register, silently storing one word past
+     * its target (this palette arrived shifted by one). Volatile stores
+     * cannot be merged, so these stay exact absolute moves. */
+    unsigned int c;
+
+    PAL_RAM[MO_PAL_BASE + 0] = saucer_palette[0];
+    PAL_RAM[MO_PAL_BASE + 1] = saucer_palette[1];
+    PAL_RAM[MO_PAL_BASE + 2] = saucer_palette[2];
+    PAL_RAM[MO_PAL_BASE + 3] = saucer_palette[3];
+    PAL_RAM[MO_PAL_BASE + 4] = saucer_palette[4];
+    PAL_RAM[MO_PAL_BASE + 5] = saucer_palette[5];
+    PAL_RAM[MO_PAL_BASE + 6] = saucer_palette[6];
+    PAL_RAM[MO_PAL_BASE + 7] = saucer_palette[7];
+    PAL_RAM[MO_PAL_BASE + 8] = saucer_palette[8];
+    PAL_RAM[MO_PAL_BASE + 9] = saucer_palette[9];
+    PAL_RAM[MO_PAL_BASE + 10] = saucer_palette[10];
+    PAL_RAM[MO_PAL_BASE + 11] = saucer_palette[11];
+    PAL_RAM[MO_PAL_BASE + 12] = saucer_palette[12];
+    PAL_RAM[MO_PAL_BASE + 13] = saucer_palette[13];
+    PAL_RAM[MO_PAL_BASE + 14] = saucer_palette[14];
+    PAL_RAM[MO_PAL_BASE + 15] = saucer_palette[15];
+
+    for (c = 0; c < 4; c++) {
+        unsigned int x = SAUCER_X + c * 8;
+        /* Y field: ypos = -field - 256 - 32 (mod 512), so
+         * field = (224 - y) mod 512. Height bits 3..0 are 3: four tiles. */
+        unsigned short w0 = (unsigned short)(((224U - SAUCER_Y) & 0x1FFU) << 5) | 3;
+        /* X field: xpos = (w2 >> 5) mod 512. Bit 15 clear: low priority. */
+        unsigned short w2 = (unsigned short)((x & 0x1FFU) << 5);
+        mo_word(c, 0, w0);
+        mo_word(c, 1, (unsigned short)(SAUCER_FRAME * 16 + c * 4));
+        mo_word(c, 2, w2);
+        mo_word(c, 3, (unsigned short)(c + 1 < 4 ? c + 1 : c));
+    }
 }
 
 int main(void)
 {
     unsigned int frame = 0;
+    unsigned short last;
 
     RES_MAGIC = 0;
     RES_FRAME = 0;
+    RES_IRQ = 0;
 
+    init_saucer();
+
+    /* crt0 starts with all levels masked ($2700). VBLANK is IRQ4, so
+     * mask 3 lets it (and only levels above it) through. */
+    asm volatile ("move.w #0x2300,%sr");
+
+    last = vblank_count;
     for (;;) {
-        wait_vblank();
+        /* Deliberately no pet inside the wait: if the display stops
+         * producing interrupts, the watchdog reboots the board
+         * instead of feeding a wedge. */
+        while (vblank_count == last) { }
+        last = vblank_count;
         pet_dog(); /* one strobe per frame; ~8 missed edges reboots */
         RES_FRAME = (unsigned short)frame;
+        RES_IRQ = vblank_count;
         if (frame == 0)
             RES_MAGIC = MAGIC;
         frame++;
-        wait_active();
     }
 }

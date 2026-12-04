@@ -19,7 +19,11 @@ Pen map (fixed, so all frames agree):
 Tile packing: planar MSB-first, 4 planes x 8 bytes = 32 bytes/tile,
 matching Phosphor atari_system1.rs tile_layout (char_increment 64 bits).
 Frames: flat + bank_l1_000..340 + bank_l2_000..340 (18 dirs x 2 levels).
-Each frame: 4 across x 4 down = 16 tiles, row-major. Total 37*16 = 592 tiles.
+Each frame: 4 across x 4 down = 16 tiles in column-major order (down one
+column, then the next). Total 37*16 = 592 tiles. Column-major because a
+System 1 motion object is one tile wide and stacks consecutive codes
+downward, so one column (codes f*16+c*4 .. f*16+c*4+3) is one height-4
+entry and a 32x32 sprite costs 4 MOBs instead of 16.
 """
 from PIL import Image
 import os, math
@@ -115,8 +119,8 @@ def main():
         assert im.size==(32,32), (fn, im.size)
         pens, ncomp = quantize_frame(im)
         tiles=[]
-        for ty in range(4):
-            for tx in range(4):
+        for tx in range(4):
+            for ty in range(4):
                 tiles.append(pack_tile(pens, tx, ty))
         frame_tiles[name]=tiles
         all_tiles.extend(tiles)
@@ -128,7 +132,7 @@ def main():
         pens,_=quantize_frame(im)
         for ty in range(4):
             for tx in range(4):
-                dec=decode_tile(frame_tiles[name][ty*4+tx])
+                dec=decode_tile(frame_tiles[name][tx*4+ty])
                 for y in range(8):
                     for x in range(8):
                         if dec[y][x]!=pens[ty*8+y][tx*8+x]: bad+=1
@@ -148,10 +152,13 @@ def main():
             f.write("  {"+", ".join(f"0x{b:02x}" for b in t)+"},\n")
         f.write("};\n\n")
         f.write("/* Frame order: 0=flat, 1-18=bank L1 000..340, 19-36=bank L2 000..340.\n")
-        f.write("   Tile code for frame f, tile position p (row-major 4x4) = f*16 + p. */\n")
+        f.write("   Tile code for frame f, grid row r, grid col c = f*16 + c*4 + r.\n")
+        f.write("   Column c alone is a height-4 strip at base f*16 + c*4.\n")
+        f.write("   Table index is the row-major grid position p = r*4 + c. */\n")
         f.write("static const uint16_t saucer_frame_tile[SKYHOOK_SAUCER_FRAMES][16] = {\n")
         for fi,(name,_) in enumerate(FRAMES):
-            f.write("  {"+", ".join(str(fi*16+p) for p in range(16))+f"}}, /* {name} */\n")
+            codes=[str(fi*16+(p%4)*4+(p//4)) for p in range(16)]
+            f.write("  {"+", ".join(codes)+f"}}, /* {name} */\n")
         f.write("};\n\n")
         # palette: pen -> IRGB4444 (I=15 for opaque pens, 0 for transparent)
         palette={0:0x0000,1:0xFBBB,2:0xFAAA,3:0xF999,4:0xF777,5:0xF222,6:0xF444,7:0xF555,
@@ -160,6 +167,33 @@ def main():
         f.write(", ".join(f"0x{palette[p]:04x}" for p in range(16)))
         f.write("\n};\n")
     print("wrote", OUT_H)
+    # Board-layout graphics ROM for the Phosphor skyhook wrapper (and the
+    # bring-up probe): plane p at p * 0x10000, tile t at +t * 8 within the
+    # plane, matching tile_layout / TILE_PLANES_4. Bank 1 holds the 592
+    # saucer tiles; the rest decodes as pen 0. Bits are stored inverted,
+    # MAME chip order: the wrapper inverts on load like the Marble tiles,
+    # so the file must NOT be pre-inverted here. Fill is 0xFF, which
+    # decodes to pen 0 (transparent) after the wrapper's invert, so any
+    # tile code past the 592 saucer tiles renders nothing.
+    gfx = bytearray(b"\xff" * (4 * 0x10000))
+    for t, tile in enumerate(all_tiles):
+        for p in range(4):
+            raw = tile[p * 8:p * 8 + 8]
+            gfx[p * 0x10000 + t * 8:p * 0x10000 + t * 8 + 8] = bytes(b ^ 0xFF for b in raw)
+    gfx_path = os.path.join(BASE, "build", "saucer_gfx.bin")
+    with open(gfx_path, "wb") as f:
+        f.write(gfx)
+    print("wrote", gfx_path, len(gfx), "bytes")
+    # Fixed mapping PROMs: every entry in both halves addresses gfx bank 1
+    # at 4bpp, colour 0, code offset 0, so a motion-object tile code equals
+    # the w1 low byte the game writes. Playfield half first (prom1 @ 0x000,
+    # prom2 @ 0x200), motion-object half (prom1 @ 0x100, prom2 @ 0x300).
+    prom = bytearray(0x400)
+    prom[0x200:0x400] = b"\x0f" * 0x200
+    prom_path = os.path.join(BASE, "build", "saucer_prom.bin")
+    with open(prom_path, "wb") as f:
+        f.write(prom)
+    print("wrote", prom_path, len(prom), "bytes")
     # decoded verification sheet: reassemble pens -> RGB, 8x scale
     pal_rgb={0:(0,0,0,0),1:(176,176,176,255),2:(160,160,160,255),3:(144,144,144,255),
              4:(112,112,112,255),5:(32,32,32,255),6:(64,64,64,255),7:(80,80,80,255),
@@ -172,7 +206,7 @@ def main():
         tiles=frame_tiles[name]
         for ty in range(4):
             for tx in range(4):
-                dec=decode_tile(tiles[ty*4+tx])
+                dec=decode_tile(tiles[tx*4+ty])
                 for y in range(8):
                     for x in range(8):
                         px[tx*8+x,ty*8+y]=pal_rgb[dec[y][x]]
