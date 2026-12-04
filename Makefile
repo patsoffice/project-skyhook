@@ -9,11 +9,9 @@ CC      = m68k-none-elf-gcc
 OBJCOPY = m68k-none-elf-objcopy
 OBJDUMP = m68k-none-elf-objdump
 
-# -m68010 is mandatory: the backend defaults to 68020 code, which the
-# 68010 traps on. Never drop it. Note it covers only our code, not
-# libgcc: this toolchain's libgcc holds 68020-only instructions, so
-# game code must not call into it (no / or %; use shifts, masks, and
-# counters or the board reboot-loops on an illegal instruction).
+# -m68010 stays explicit on every invocation even though the toolchain
+# defaults to the 68010: belt and braces, and it documents the one CPU
+# this game runs on.
 CFLAGS  = -m68010 -ffreestanding -O2 -Wall -Wextra
 LDFLAGS = -T sys1.ld -nostdlib -nostartfiles
 LDLIBS  = -lgcc
@@ -36,6 +34,9 @@ $(ELF): $(OBJS) sys1.ld | $(BUILD)
 
 $(BUILD)/%.o: src/%.c | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+# Tile header is generated; the game embeds its frame table and palette.
+$(BUILD)/main.o: src/saucer_tiles.h
 
 $(BUILD)/%.o: src/%.S | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@

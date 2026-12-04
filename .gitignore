@@ -5,8 +5,12 @@ __pycache__/
 *.pyc
 # Blender automatic backups
 *.blend1
+# macOS Finder metadata
+.DS_Store
 # Compiled game output (make build/); rebuild with make
 build/
+# Nix build result symlinks.
+result*
 # Local MCP server lockfile (machine-specific, never commit).
 # The harness currently writes it with a double-dot prefix.
 .mcp.json.lock
