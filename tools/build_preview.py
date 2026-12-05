@@ -119,7 +119,8 @@ def decode_header_pens():
     with open(HEADER) as f:
         text = f.read()
     tiles = re.findall(r"\{((?:0x[0-9a-f]{2},?\s*)+)\}", text)
-    assert len(tiles) == 1456 + 1600, len(tiles)
+    # 1456 saucer tiles plus the 2-tile gray diamond grid (no panels).
+    assert len(tiles) == 1456 + 2, len(tiles)
     out = []
     for t in tiles:
         raw = bytes(int(b, 16) for b in re.findall(r"0x([0-9a-f]{2})", t))
@@ -162,7 +163,7 @@ HTML_HEAD = """<!DOCTYPE html>
 <figure>
 <canvas id="saucer" width="32" height="32" role="img"
   aria-label="Saucer sprite, frame flat"></canvas>
-<figcaption>Renders the actual quantized tile pens from saucer_tiles.h \u2014 91 saucer frames plus 4 iso panel maps, 3056 tiles, round-trip verified with zero mismatches.</figcaption>
+<figcaption>Renders the actual quantized tile pens from saucer_tiles.h: 91 saucer frames plus the 2-tile gray diamond grid, 1458 tiles, round-trip verified with zero mismatches.</figcaption>
 </figure>
 <div class="controls">
   <button id="rollBtn" type="button">Pause roll</button>

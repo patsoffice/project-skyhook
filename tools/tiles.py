@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Skyhook saucer tile converter — 91 frames, 32x32, 4bpp, Phosphor layout.
+"""Skyhook tile converter: 91 saucer frames plus grid, 32x32, 4bpp, Phosphor layout.
 
 Usage: python3 tools/tiles.py
 Reads frames-32x32/*-32x32.png, writes src/saucer_tiles.h + decoded verification PNGs.
@@ -15,19 +15,23 @@ Pen map (fixed, so all frames agree):
   8-11 engine panels, assigned by angle around centre (rotating chase,
        pens repeat 8,9,10,11 around the rim; palette cycling moves the
        colours through pens 8-11, so the light travels around)
-  12-15 unused for now
+  12-14 grid blues, 15 unused for now
 Tile packing: planar MSB-first, 4 planes x 8 bytes = 32 bytes/tile,
 matching Phosphor atari_system1.rs tile_layout (char_increment 64 bits).
 Frames: flat + bank_l1_000..340 .. bank_l5_000..340 (18 dirs x 5 levels,
 3/6/9/12/15 deg). Each frame: 4 across x 4 down = 16 tiles in
 column-major order (down one column, then the next). Total 91*16 = 1456
-tiles, plus 4 pre-rendered 160x160 iso panels (20x20 tiles each, packed
-row-major) = 3056 packed. Column-major because a
+tiles, plus the 2-tile gray diamond grid = 1458 packed. Column-major
+because a
 System 1 motion object is one tile wide and stacks consecutive codes
 downward, so one column (codes f*16+c*4 .. f*16+c*4+3) is one height-4
 entry and a 32x32 sprite costs 4 MOBs instead of 16.
-Panels are baked by tools/render_panels.py (Blender, same 2:1 iso camera
-as the saucer): plinth plus 18x18 text grid per panel, 4 panels.
+The tilemap is a gray diamond grid (Marble Madness floor homage):
+16x8 2:1 dimetric cells, 1px dark lines, alternating light/mid row
+bands. Two 8x8 tiles (left/right halves) repeat across every row, so
+the game fills the playfield with SKYHOOK_GRID_BASE + (col & 1).
+Grid pens 12-14 carry their own blues in both palette banks; the
+saucer frames never use pens above 11, so the ship stays gray.
 """
 from PIL import Image
 import os, math
@@ -111,6 +115,37 @@ def decode_tile(data):
                 if (b>>(7-x))&1: pens[y][x]|=1<<plane
     return pens
 
+# Gray diamond grid pens: own blues, clear of the saucer grays.
+GRID_LINE_PEN = 12   # navy line
+GRID_LIGHT_PEN = 13  # icy light fill
+GRID_MID_PEN = 14    # steel mid fill
+
+def grid_tile_pens(tx):
+    """Pens for one 8x8 half of the 16x8 diamond cell (tx 0 left, 1 right).
+
+    Grid lines are the lattice x+2y = 8 (mod 16) and x-2y = 8 (mod 16):
+    1px diagonals meeting at vertices (8,0) and (0,4) of each cell.
+    Other pixels take the shade of their diamond row: even rows light,
+    odd rows mid (diamond centers sit at (16i + 8*(j&1), 4j)).
+    """
+    pens = [[0] * 8 for _ in range(8)]
+    for y in range(8):
+        for x in range(8):
+            gx = tx * 8 + x
+            if (gx + 2 * y - 8) % 16 == 0 or (gx - 2 * y - 8) % 16 == 0:
+                pens[y][x] = GRID_LINE_PEN
+                continue
+            best, bj = None, 0
+            for j in (-1, 0, 1, 2):
+                for i in (-1, 0, 1):
+                    cx = 16 * i + (8 if j & 1 else 0)
+                    cy = 4 * j
+                    m = abs(gx - cx) / 8 + abs(y - cy) / 4
+                    if best is None or m < best:
+                        best, bj = m, j
+            pens[y][x] = GRID_LIGHT_PEN if bj % 2 == 0 else GRID_MID_PEN
+    return pens
+
 FRAMES=[('flat','flat-32x32.png')]
 for lvl in ('l1','l2','l3','l4','l5'):
     for a in range(0,360,20):
@@ -130,35 +165,13 @@ def main():
         all_tiles.extend(tiles)
         stats.append((name, ncomp, len(set(p for row in pens for p in row))))
     NSAUCER = len(all_tiles)
-    # Pre-rendered iso panels: 160x160 RGBA renders, one 20x20 tile grid
-    # each, packed row-major (game blits panel i at base + i*400 + r*20+c).
-    # Nearest grey wins; alpha < 128 stays pen 0 (transparent).
-    PANELS = [f'panel_{i}-160x160.png' for i in range(4)]
-    panel_grids = []
-    panel_tiles = []
-    for name in PANELS:
-        im = Image.open(os.path.join(FRAMES_DIR, name)).convert('RGBA')
-        assert im.size == (160, 160), (name, im.size)
-        px = im.load()
-        pens = [[0] * 160 for _ in range(160)]
-        for y in range(160):
-            for x in range(160):
-                r, g, b, a = px[x, y]
-                pens[y][x] = 0 if a < 128 else nearest_grey_pen(r, g, b)
-        panel_grids.append(pens)
-        for ty in range(20):
-            for tx in range(20):
-                t = bytearray()
-                for plane in range(4):
-                    for yy in range(8):
-                        bb = 0
-                        for xx in range(8):
-                            if (pens[ty * 8 + yy][tx * 8 + xx] >> plane) & 1:
-                                bb |= 1 << (7 - xx)
-                        t.append(bb)
-                panel_tiles.append(bytes(t))
-    all_tiles.extend(panel_tiles)
-    assert len(all_tiles) == NSAUCER + 4 * 400, len(all_tiles)
+    # Gray diamond grid: two 8x8 halves of the 16x8 cell, packed in
+    # column order (left half first). The game repeats them across
+    # every playfield row, so the grid has no seams or margins.
+    grid_grids = [grid_tile_pens(tx) for tx in range(2)]
+    grid_tiles = [pack_tile(pens, 0, 0) for pens in grid_grids]
+    all_tiles.extend(grid_tiles)
+    assert len(all_tiles) == NSAUCER + 2, len(all_tiles)
     # round-trip verify: decode every tile and compare pens
     bad=0
     for name, _ in FRAMES:
@@ -170,22 +183,20 @@ def main():
                 for y in range(8):
                     for x in range(8):
                         if dec[y][x]!=pens[ty*8+y][tx*8+x]: bad+=1
-    for pi, pens in enumerate(panel_grids):
-        base = NSAUCER + pi * 400
-        for ty in range(20):
-            for tx in range(20):
-                dec = decode_tile(all_tiles[base + ty * 20 + tx])
-                for y in range(8):
-                    for x in range(8):
-                        if dec[y][x] != pens[ty * 8 + y][tx * 8 + x]:
-                            bad += 1
+    for ti, pens in enumerate(grid_grids):
+        dec = decode_tile(all_tiles[NSAUCER + ti])
+        for y in range(8):
+            for x in range(8):
+                if dec[y][x] != pens[y][x]:
+                    bad += 1
     print(f"frames={len(FRAMES)} tiles={len(all_tiles)} bytes={len(all_tiles)*32} roundtrip_mismatches={bad}")
     for name, ncomp, npens in stats: print(f"  {name}: engine_panels={ncomp} pens_used={npens}")
     # emit C header
     with open(OUT_H,'w') as f:
-        f.write("/* Project Skyhook — saucer tiles, generated by tools/tiles.py\n")
-        f.write("   91 frames (flat + bank L1-L5 at 3/6/9/12/15 deg, 18 dirs x 20 deg),\n")
-        f.write("   32x32, 4bpp, 16 tiles/frame, 1456 tiles total, 32 bytes/tile planar MSB-first.\n")
+        f.write("/* Project Skyhook tiles, generated by tools/tiles.py\n")
+        f.write("   91 saucer frames (flat + bank L1-L5 at 3/6/9/12/15 deg,\n")
+        f.write("   18 dirs x 20 deg), 32x32, 4bpp, 16 tiles/frame, 1456 tiles,\n")
+        f.write("   plus the 2-tile gray diamond grid: 32 bytes/tile planar MSB-first.\n")
         f.write("   Pen 0 transparent, 1-7 greys, 8-11 engine panels (rotating chase).\n")
         f.write("   Palette: IRGB-4444 words, 0x100 + palcolor*16 + pen in MO RAM. */\n\n")
         f.write("#pragma once\n#include <stdint.h>\n\n")
@@ -206,18 +217,18 @@ def main():
         f.write("};\n\n")
         # palette: pen -> IRGB4444 (I=15 for opaque pens, 0 for transparent)
         palette={0:0x0000,1:0xFBBB,2:0xFAAA,3:0xF999,4:0xF777,5:0xF222,6:0xF444,7:0xF555,
-                 8:0xFDC8,9:0xFCB6,10:0xFA95,11:0xF963,12:0x0000,13:0x0000,14:0x0000,15:0xFEEE}
+                 8:0xFDC8,9:0xFCB6,10:0xFA95,11:0xF963,12:0x8248,13:0xFACF,14:0xD8AD,15:0xFEEE}
         f.write("static const uint16_t saucer_palette[16] = {\n  ")
         f.write(", ".join(f"0x{palette[p]:04x}" for p in range(16)))
         f.write("\n};\n\n")
-        f.write("/* Iso tilemap panels: pre-rendered 160x160 RGBA art, packed\n")
-        f.write("   row-major, 20x20 8x8 tiles per panel. Tile code for panel p,\n")
-        f.write("   grid row r, grid col c is SKYHOOK_PANEL_BASE + p*400 + r*20+c.\n")
-        f.write("   Pens follow the saucer map (0 transparent, 1-7 greys). */\n")
-        f.write("#define SKYHOOK_PANEL_BASE %d\n" % NSAUCER)
-        f.write("#define SKYHOOK_PANELS 4\n")
-        f.write("#define SKYHOOK_PANEL_TILES 400\n\n")
-        f.write("static const uint8_t saucer_panel_tiles[SKYHOOK_PANELS * SKYHOOK_PANEL_TILES][32] = {\n")
+        f.write("/* Gray diamond grid: two 8x8 halves of the 16x8 2:1 dimetric\n")
+        f.write("   cell (Marble Madness floor homage). Tile code for playfield\n")
+        f.write("   row r, col c is SKYHOOK_GRID_BASE + (c & 1); the pattern\n")
+        f.write("   repeats across every row, so the grid fills the screen.\n")
+        f.write("   Pens are the grid blues (13 light, 14 mid, 12 line). */\n")
+        f.write("#define SKYHOOK_GRID_BASE %d\n" % NSAUCER)
+        f.write("#define SKYHOOK_GRID_TILES 2\n\n")
+        f.write("static const uint8_t skyhook_grid_tiles[SKYHOOK_GRID_TILES][32] = {\n")
         for t in all_tiles[NSAUCER:]:
             f.write("  {"+", ".join(f"0x{b:02x}" for b in t)+"},\n")
         f.write("};\n")
@@ -225,7 +236,7 @@ def main():
     # Board-layout graphics ROM for the Phosphor skyhook wrapper (and the
     # bring-up probe): plane p at p * 0x10000, tile t at +t * 8 within the
     # plane, matching tile_layout / TILE_PLANES_4. Bank 1 holds the saucer
-    # tiles followed by the iso panel tiles; the rest decodes as pen 0.
+    # tiles followed by the 2 grid tiles; the rest decodes as pen 0.
     # Bits are stored inverted, MAME chip order: the wrapper inverts on
     # load like the Marble tiles, so the file must NOT be pre-inverted
     # here. Fill is 0xFF, which decodes to pen 0 (transparent) after the
@@ -262,7 +273,7 @@ def main():
     pal_rgb={0:(0,0,0,0),1:(176,176,176,255),2:(160,160,160,255),3:(144,144,144,255),
              4:(112,112,112,255),5:(32,32,32,255),6:(64,64,64,255),7:(80,80,80,255),
              8:(220,180,60,255),9:(230,150,40,255),10:(200,100,40,255),11:(180,70,30,255),
-             12:(0,0,0,255),13:(0,0,0,255),14:(0,0,0,255),15:(238,238,238,255)}
+             12:(18,36,72,255),13:(169,203,254,255),14:(117,146,190,255),15:(238,238,238,255)}
     sheet=Image.new('RGBA',(7*32,13*32),(0,0,0,0))
     for i,(name,_) in enumerate(FRAMES):
         im=Image.new('RGBA',(32,32),(0,0,0,0))

@@ -77,12 +77,12 @@ Phosphor-layout 4bpp planar tiles (MSB-first, 4 planes × 8 bytes =
   tiles (46,592 bytes). Column-major because a motion object stacks
   consecutive codes downward: one column is one height-4 entry, so a
   32x32 sprite costs 4 MOBs out of the 64-entry bank.
-- Iso tilemap panels: `renders/panel_{0..3}.png` (320x320, baked in
-  Blender from `tools/render_panels.py`), downsampled to 160x160 and
-  packed row-major, 20x20 tiles each = 1600 tiles. Total packed:
-  1456 + 1600 = 3056 tiles. `SKYHOOK_PANEL_BASE + p*400 + r*20 + c`
-  addresses panel p, grid row r, grid col c. The PROM lookup pages
-  follow the tile count (currently pages 0-11).
+- Gray diamond grid tilemap (Marble Madness floor homage): two 8x8
+  tiles (left/right halves of the 16x8 2:1 dimetric cell) generated
+  procedurally in `tools/tiles.py`, no Blender input. Total packed:
+  1456 + 2 = 1458 tiles. `SKYHOOK_GRID_BASE + (c & 1)` addresses
+  playfield row r, col c. The PROM lookup pages follow the tile
+  count (currently pages 0-5).
 - `saucer_frame_tile[f][p]`: frame 0 = flat, 1-18 = L1, 19-36 = L2,
   37-54 = L3, 55-72 = L4, 73-90 = L5 (000...340 within each bank);
   tile code = f × 16 + c × 4 + r for grid

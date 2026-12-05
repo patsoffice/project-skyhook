@@ -13,8 +13,8 @@
  * one movement vector, and drives both the saucer's bank frame and
  * the tilemap scroll from that vector: the saucer stays centered and
  * the map scrolls under it. The engine chase runs every 4 frames.
- * Draws the tilemap into playfield RAM: 2x2 pre-rendered iso panels
- * of 20x20 cells in the 512x512 playfield.
+ * Draws the tilemap into playfield RAM: a repeating gray diamond grid
+ * over the whole 64x64 (512x512) playfield, so every scroll window is floor.
  * Tile pixels live in the cartridge graphics ROMs, which the probe
  * stands in for via the board's
  * load_gfx entry point until those ROMs exist.
@@ -54,14 +54,10 @@
 #define TRK_U (*(volatile unsigned short *)0xF20000U)
 #define TRK_V (*(volatile unsigned short *)0xF20002U)
 
-/* Tilemap: 2x2 pre-rendered iso panels of 20x20 cells, 8-cell
- * margins and gutters. 8 + 20 + 8 + 20 + 8 = 64. Panel origins,
- * top-left based. Panels are baked by tools/render_panels.py
- * (Blender, same 2:1 iso camera as the saucer); the game just blits
- * each panel's 20x20 tile block. Tile code for panel p, grid row r,
- * grid col c is SKYHOOK_PANEL_BASE + p*400 + r*20 + c. */
-static const unsigned char sq_ox[4] = { 8, 36, 8, 36 };
-static const unsigned char sq_oy[4] = { 8, 8, 36, 36 };
+/* Tilemap: the gray diamond grid repeats every 2 tiles horizontally
+ * and every row is identical, so the code for row r, col c is
+ * SKYHOOK_GRID_BASE + (c & 1). Filling all 64x64 cells keeps floor
+ * under the saucer at any scroll offset. */
 
 #define MAGIC 0x5A5AU
 
@@ -149,25 +145,20 @@ static void init_saucer(void)
 }
 
 /* Playfield tile word: high byte selects the PROM lookup (code page),
- * low byte is the code within the page. Panels live past tile 1455,
- * so their words carry pages 5 and 6. */
+ * low byte is the code within the page. Grid tiles sit at 1456-1457,
+ * so their words carry page 5. */
 static void pf_put(unsigned int row, unsigned int col, unsigned int code)
 {
     PF_RAM[row * 64U + col] = (unsigned short)code;
 }
 
-/* Draw the 2x2 tilemap: clear the whole 64x64 playfield to pen 0,
- * then blit each pre-rendered iso panel into its square. Playfield
- * palette mirrors the saucer palette so panel greys render as drawn. */
+/* Draw the tilemap: fill the whole 64x64 playfield with the repeating
+ * gray diamond grid. Playfield palette mirrors the saucer palette so
+ * the grid blues (pens 12-14) render as drawn. The saucer keeps
+ * the gray pens 1-7 in its own bank, so the ship is untouched. */
 static void init_tilemap(void)
 {
-    unsigned int i, r, c;
-
-    for (r = 0; r < 64; r++) {
-        for (c = 0; c < 64; c++)
-            pf_put(r, c, 0);
-        pet_dog(); /* clearing 4K cells outlasts slow frames */
-    }
+    unsigned int r, c;
 
     /* Unrolled like the motion-object palette above: the same
      * postincrement-into-indexed codegen hazard applies here. */
@@ -188,16 +179,10 @@ static void init_tilemap(void)
     PAL_RAM[PF_PAL_BASE + 14] = saucer_palette[14];
     PAL_RAM[PF_PAL_BASE + 15] = saucer_palette[15];
 
-    for (i = 0; i < 4; i++) {
-        unsigned int ox = sq_ox[i];
-        unsigned int oy = sq_oy[i];
-        for (r = 0; r < 20; r++) {
-            for (c = 0; c < 20; c++)
-                pf_put(oy + r, ox + c,
-                       SKYHOOK_PANEL_BASE + i * 400 + r * 20 + c);
-            if ((r & 3) == 0)
-                pet_dog(); /* keep the dog fed while drawing */
-        }
+    for (r = 0; r < 64; r++) {
+        for (c = 0; c < 64; c++)
+            pf_put(r, c, (unsigned int)(SKYHOOK_GRID_BASE + (c & 1)));
+        pet_dog(); /* writing 4K cells outlasts slow frames */
     }
 }
 
