@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Skyhook packager — bundle the cartridge + shim files for skyhook.zip.
 
-Reads build/bios.bin, build/game.bin, build/saucer_gfx.bin and
-build/saucer_prom.bin, and writes build/skyhook.zip with flat entry names
-matching the Phosphor skyhook ROM manifest. Deterministic: sorted entries,
-stored (uncompressed), fixed timestamps.
+Reads build/bios.bin, build/game.bin, the eleven gfx_b*.bin chip files
+and build/saucer_prom.bin, and writes build/skyhook.zip with flat entry
+names matching the Phosphor skyhook ROM manifest. Deterministic: sorted
+entries, stored (uncompressed), fixed timestamps.
 
 With --mame-zip PATH, also pulls the real Marble motherboard BIOS dumps
 out of that MAME set and ships them under their own names. The wrapper
@@ -21,7 +21,12 @@ import zlib
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.path.join(BASE, "build")
 
-FILES = ["bios.bin", "game.bin", "saucer_gfx.bin", "saucer_prom.bin"]
+# Gfx chips mirror the Marble set: bank 1 planes 0-3 in lo/hi halves,
+# bank 2 planes 0-2, upper half only (no plane-3 chip on the board).
+GFX_CHIPS = (["gfx_b1_p%d_%s.bin" % (p, h) for p in range(4)
+              for h in ("lo", "hi")]
+             + ["gfx_b2_p%d.bin" % p for p in range(3)])
+FILES = ["bios.bin", "game.bin"] + GFX_CHIPS + ["saucer_prom.bin"]
 STAMP = (2026, 1, 1, 0, 0, 0)
 
 # Real Marble motherboard BIOS (TTL Rev 2), 16KB each. Sizes and CRCs mirror

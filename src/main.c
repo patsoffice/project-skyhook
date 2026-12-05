@@ -9,10 +9,14 @@
  * frame sets MAGIC.
  * Draws the saucer as 4 height-4 motion objects in a 4-wide
  * arrangement, with its palette loaded into the sprite palette bank.
+ * The ring laser rides as 2 more motion objects, tracking ship
+ * pose and player 2 aim so it stays glued to the mount while the
+ * ship banks.
  * Each frame the loop reads the left trackball, turns the roll into
  * one movement vector, and drives both the saucer's bank frame and
  * the tilemap scroll from that vector: the saucer stays centered and
- * the map scrolls under it. The engine chase runs every 4 frames.
+ * the map scrolls under it. The right trackball aims the laser on
+ * its own. The engine chase runs every 4 frames.
  * Draws the tilemap into playfield RAM: a repeating gray diamond grid
  * over the whole 64x64 (512x512) playfield, so every scroll window is floor.
  * Tile pixels live in the cartridge graphics ROMs, which the probe
@@ -53,6 +57,12 @@
  * the 68010 off the libgcc divide helpers elsewhere in this file. */
 #define TRK_U (*(volatile unsigned short *)0xF20000U)
 #define TRK_V (*(volatile unsigned short *)0xF20002U)
+
+/* Player 2 trackball, same rotated-counter wiring as player 1:
+ * $F20004 is u, $F20006 is v; the even read refreshes both, so read
+ * u first, then v. Drives the laser aim, independent of the ship. */
+#define TRK2_U (*(volatile unsigned short *)0xF20004U)
+#define TRK2_V (*(volatile unsigned short *)0xF20006U)
 
 /* Tilemap: the gray diamond grid repeats every 2 tiles horizontally
  * and every row is identical, so the code for row r, col c is
@@ -140,7 +150,52 @@ static void init_saucer(void)
         mo_word(c, 0, w0);
         mo_word(c, 1, saucer_frame_tile[0][c]);
         mo_word(c, 2, w2);
-        mo_word(c, 3, (unsigned short)(c + 1 < 4 ? c + 1 : c));
+        mo_word(c, 3, (unsigned short)(c + 1));
+    }
+}
+
+/* Laser entries 4-5: one MOB per window column, chained 4->5->5.
+ * Each column draws its own tight strip: entry height h (1 or 2
+ * tiles) starting dy pixels below the window top, so blank rows cost
+ * nothing and fully covered combos park both entries on the shared
+ * blank tile. set_laser repositions them every frame the pose or
+ * direction changes. */
+static void set_laser(unsigned int pose, unsigned int dir);
+
+static void init_laser(void)
+{
+    /* Chain only; set_laser below fills in positions and tiles. */
+    mo_word(4, 3, 5);
+    mo_word(5, 3, 5);
+    set_laser(0, 0);
+}
+
+/* Aim the laser: combo pose*18+dir. Column c draws h_c tiles from
+ * laser_mob_code[f][c] at (SAUCER_X + wx + c*8, SAUCER_Y + wy + dy_c)
+ * with height bits h_c - 1. Blank columns park on the shared blank
+ * tile. No * or %: f = pose*18+dir is shifts and adds only. */
+static void set_laser(unsigned int pose, unsigned int dir)
+{
+    unsigned int c;
+    unsigned int f = (pose << 4) + (pose << 1) + dir;
+    unsigned int wx = laser_mob_geom[f][0];
+    unsigned int wy = laser_mob_geom[f][1];
+
+    for (c = 0; c < 2; c++) {
+        unsigned int h = laser_mob_geom[f][4 + c];
+        unsigned int dy = laser_mob_geom[f][2 + c];
+        unsigned int x = SAUCER_X + wx + (c << 3);
+        unsigned int y = SAUCER_Y + wy + dy;
+        unsigned int hh = h == 0 ? 1 : h;
+        /* Y field: ypos = -field - 256 - hh*8 (mod 512), so field =
+         * (256 - hh*8 - y) mod 512. Height bits hold hh - 1. Bit 15
+         * clear: low priority. */
+        unsigned short w0 = (unsigned short)(((256U - (hh << 3) - y) & 0x1FFU) << 5)
+            | (unsigned short)(hh - 1);
+        unsigned short w2 = (unsigned short)((x & 0x1FFU) << 5);
+        mo_word(4 + c, 0, w0);
+        mo_word(4 + c, 1, h == 0 ? SKYHOOK_BLANK_TILE_WORD : laser_mob_code[f][c]);
+        mo_word(4 + c, 2, w2);
     }
 }
 
@@ -207,10 +262,11 @@ static void chase_step(unsigned int phase)
     PAL_RAM[MO_PAL_BASE + 11] = saucer_palette[ENGINE_FIRST + ((3 + phase) & 3)];
 }
 
-/* One movement vector from the left trackball. Deltas are
- * wrap-aware: (signed char)(cur - prev) turns the mod-256 counter
- * into a signed per-frame delta. */
+/* One movement vector from a trackball. Deltas are wrap-aware:
+ * (signed char)(cur - prev) turns the mod-256 counter into a signed
+ * per-frame delta. */
 static unsigned char prev_u, prev_v;
+static unsigned char prev_2u, prev_2v;
 
 static void trackball_step(int *vx, int *vy)
 {
@@ -223,6 +279,20 @@ static void trackball_step(int *vx, int *vy)
     prev_v = v;
     *vx = -((du + dv) >> 1); /* screen-right: undo x reversal and rotation */
     *vy = (du - dv) >> 1; /* screen-down: undo the rotation */
+}
+
+/* Player 2 vector, same wiring and un-rotation. Only the aim reads it. */
+static void trackball2_step(int *vx, int *vy)
+{
+    unsigned char u = (unsigned char)(TRK2_U & 0xFFU);
+    unsigned char v = (unsigned char)(TRK2_V & 0xFFU);
+    int du = (signed char)(u - prev_2u);
+    int dv = (signed char)(v - prev_2v);
+
+    prev_2u = u;
+    prev_2v = v;
+    *vx = -((du + dv) >> 1);
+    *vy = (du - dv) >> 1;
 }
 
 /* Bank level from speed (|vx| + |vy|, Manhattan: no sqrt, no
@@ -296,9 +366,11 @@ int main(void)
     unsigned int frame = 0;
     unsigned short last;
     unsigned int last_bank = 0;
+    unsigned int last_laser_f = 0;
     unsigned int last_chase = 0;
     unsigned int cur_level = 0;
     unsigned int last_dir = 0;
+    unsigned int last_p2_dir = 0;
     long pos_x = 0;
     long pos_y = 0;
 
@@ -307,12 +379,15 @@ int main(void)
     RES_IRQ = 0;
 
     init_saucer();
+    init_laser();
     init_tilemap();
 
     /* Seed the trackball previous values before the first frame,
      * so the first delta is zero and not a jump. */
     prev_u = (unsigned char)(TRK_U & 0xFFU);
     prev_v = (unsigned char)(TRK_V & 0xFFU);
+    prev_2u = (unsigned char)(TRK2_U & 0xFFU);
+    prev_2v = (unsigned char)(TRK2_V & 0xFFU);
 
     /* crt0 starts with all levels masked ($2700). VBLANK is IRQ4, so
      * mask 3 lets it (and only levels above it) through. */
@@ -337,11 +412,12 @@ int main(void)
          * keeps its heading while it levels out. The scroll and the
          * bank only touch hardware on change. */
         {
-            int vx, vy;
+            int vx, vy, lx, ly;
             unsigned int speed, target, bank;
             unsigned int chase = (frame >> CHASE_SHIFT) & 3;
 
             trackball_step(&vx, &vy);
+            trackball2_step(&lx, &ly);
             speed = (unsigned int)(vx < 0 ? -vx : vx)
                   + (unsigned int)(vy < 0 ? -vy : vy);
             target = level_from_speed(speed);
@@ -361,6 +437,28 @@ int main(void)
             if (bank != last_bank) {
                 set_bank(bank);
                 last_bank = bank;
+            }
+            /* Laser aim comes from player 2, tilt from the ship: the
+             * emitter swings on its own while the mount banks with
+             * the hull. Pose 0 is flat; otherwise 1 + bank level and
+             * heading step. No * or % anywhere: shifts and adds only. */
+            {
+                unsigned int lspeed = (unsigned int)(lx < 0 ? -lx : lx)
+                      + (unsigned int)(ly < 0 ? -ly : ly);
+                unsigned int pose, lf;
+
+                if (lspeed > 0)
+                    last_p2_dir = dir_from_vec(lx, ly);
+                if (cur_level == 0)
+                    pose = 0;
+                else
+                    pose = 1 + ((cur_level - 1) << 4)
+                           + ((cur_level - 1) << 1) + last_dir;
+                lf = (pose << 4) + (pose << 1) + last_p2_dir;
+                if (lf != last_laser_f) {
+                    set_laser(pose, last_p2_dir);
+                    last_laser_f = lf;
+                }
             }
             if (chase != last_chase) {
                 chase_step(chase);

@@ -30,6 +30,7 @@ Name mapping (renders/ -> frames-32x32/):
   saucer_flat-<hash>.png     -> flat-32x32.png (Blender/MCP export suffix)
   saucer_bank_l1_000.png     -> bank_l1_000-32x32.png
   saucer_bank_l5_340.png     -> bank_l5_340-32x32.png
+  laser_c000_000.png           -> combo_000_000-32x32.png
 Files with no angle suffix (saucer_bank_l1.png, etc.) and non-square
 renders are skipped: those were the old 256x128 test renders.
 Sprite frames downsample to 32x32 (plus 8x previews).
@@ -49,6 +50,11 @@ def frame_name(fn):
     m = re.match(r"saucer_(bank_l[0-9]_\d{3})\.png$", fn)
     if m:
         return m.group(1)
+    if re.match(r"laser_flat(-\w+)?\.png$", fn):
+        return "laser_flat"
+    m = re.match(r"laser_c(\d{3})_(\d{3})\.png$", fn)
+    if m:
+        return "combo_%s_%s" % (m.group(1), m.group(2))
     return None
 
 def out_size(name):
@@ -74,7 +80,9 @@ def main():
         size = out_size(name)
         small = im.resize((size, size), Image.LANCZOS)
         small.save(os.path.join(DST, f"{name}-{size}x{size}.png"))
-        if size == 32:
+        # Combo frames are an intermediate keyed in tiles.py; skip the
+        # preview upscale (1638 of them would drown the frames dir).
+        if size == 32 and not name.startswith("combo_"):
             small.resize((256, 256), Image.NEAREST).save(
                 os.path.join(DST, f"{name}-32x32-8x.png"))
         done.append(name)
