@@ -2,7 +2,7 @@
   "mcpServers": {
     "phosphor": {
       "type": "stdio",
-      "command": "/home/pjl/ws/phosphor-emulator/target/release/phosphor-mcp"
+      "command": "phosphor-mcp"
     }
   }
 }
