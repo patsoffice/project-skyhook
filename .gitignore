@@ -15,3 +15,5 @@ result*
 # The harness currently writes it with a double-dot prefix.
 .mcp.json.lock
 ..mcp.json.lock
+# Downsampled frames (regenerable intermediates from renders/; rebuild with make frames)
+frames-32x32/

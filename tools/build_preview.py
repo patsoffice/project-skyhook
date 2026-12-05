@@ -102,7 +102,7 @@ _pil = types.ModuleType("PIL")
 _pil.Image = types.SimpleNamespace(open=lambda path: FakeImage(path))
 sys.modules["PIL"] = _pil
 sys.path.insert(0, os.path.join(BASE, "tools"))
-from tiles import quantize_frame, FRAMES  # noqa: E402  (same pens as the header)
+from tiles import quantize_frame, FRAMES  # noqa: E402  (same pens)
 
 ORDER = (
     ["flat"]
@@ -119,8 +119,14 @@ def decode_header_pens():
     with open(HEADER) as f:
         text = f.read()
     tiles = re.findall(r"\{((?:0x[0-9a-f]{2},?\s*)+)\}", text)
-    # 1456 saucer tiles plus the 2-tile gray diamond grid (no panels).
-    assert len(tiles) == 1456 + 2, len(tiles)
+    # Saucer frames plus the gray diamond grid. Laser combo pixels are not
+    # emitted: the game addresses them by code and geometry tables, the
+    # high-res preview reads the baked renders, and pack-time checks in
+    # tools/tiles.py verify the packed bytes. The cross-check below covers
+    # the saucer frames only.
+    want = (int(re.search(r"#define SKYHOOK_SAUCER_TILES (\d+)", text).group(1))
+            + int(re.search(r"#define SKYHOOK_GRID_TILES (\d+)", text).group(1)))
+    assert len(tiles) == want, (len(tiles), want)
     out = []
     for t in tiles:
         raw = bytes(int(b, 16) for b in re.findall(r"0x([0-9a-f]{2})", t))
@@ -163,7 +169,7 @@ HTML_HEAD = """<!DOCTYPE html>
 <figure>
 <canvas id="saucer" width="32" height="32" role="img"
   aria-label="Saucer sprite, frame flat"></canvas>
-<figcaption>Renders the actual quantized tile pens from saucer_tiles.h: 91 saucer frames plus the 2-tile gray diamond grid, 1458 tiles, round-trip verified with zero mismatches.</figcaption>
+<figcaption>Renders the actual quantized tile pens from saucer_tiles.h: 91 saucer frames, round-trip verified with zero mismatches. The full tileset (grid plus laser combos) is listed in the header; the laser has its own render preview.</figcaption>
 </figure>
 <div class="controls">
   <button id="rollBtn" type="button">Pause roll</button>
@@ -188,7 +194,7 @@ HTML_TAIL = """
 const ORDER = SKYHOOK.order;
 const FRAMES = SKYHOOK.frames;
 const BASE = {1:[176,176,176],2:[160,160,160],3:[144,144,144],4:[112,112,112],
-  5:[32,32,32],6:[64,64,64],7:[80,80,80],15:[238,238,238]};
+  5:[32,32,32],6:[64,64,64],7:[80,80,80]};
 const ENGINE = [[220,180,60],[230,150,40],[200,100,40],[180,70,30]];
 const MAGENTA = [255,0,255,255];
 
@@ -309,6 +315,14 @@ startChase();
 
 
 def main():
+    missing = [fn for _, fn in FRAMES
+               if not os.path.isfile(os.path.join(FRAMES_DIR, fn))]
+    if missing:
+        print("saucer.html needs the downsampled saucer frames in "
+              "frames-32x32/ (missing %d, e.g. %s)."
+              % (len(missing), missing[0]))
+        print("Bake them with `make frames` (uses renders/*.png), then rerun.")
+        raise SystemExit(1)
     frames = {}
     for name, fn in FRAMES:
         im = FakeImage(os.path.join(FRAMES_DIR, fn))
