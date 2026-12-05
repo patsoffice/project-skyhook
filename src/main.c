@@ -64,10 +64,10 @@
 #define TRK2_U (*(volatile unsigned short *)0xF20004U)
 #define TRK2_V (*(volatile unsigned short *)0xF20006U)
 
-/* Tilemap: the gray diamond grid repeats every 2 tiles horizontally
- * and every row is identical, so the code for row r, col c is
- * SKYHOOK_GRID_BASE + (c & 1). Filling all 64x64 cells keeps floor
- * under the saucer at any scroll offset. */
+/* Tilemap: the gray diamond grid repeats every 8 tiles horizontally
+ * and every 4 rows, so the code for row r, col c is
+ * SKYHOOK_GRID_BASE + ((r & 3) << 3) + (c & 7). Filling all 64x64
+ * cells keeps floor under the saucer at any scroll offset. */
 
 #define MAGIC 0x5A5AU
 
@@ -200,7 +200,7 @@ static void set_laser(unsigned int pose, unsigned int dir)
 }
 
 /* Playfield tile word: high byte selects the PROM lookup (code page),
- * low byte is the code within the page. Grid tiles sit at 1456-1457,
+ * low byte is the code within the page. Grid tiles sit at 1456-1487,
  * so their words carry page 5. */
 static void pf_put(unsigned int row, unsigned int col, unsigned int code)
 {
@@ -236,7 +236,8 @@ static void init_tilemap(void)
 
     for (r = 0; r < 64; r++) {
         for (c = 0; c < 64; c++)
-            pf_put(r, c, (unsigned int)(SKYHOOK_GRID_BASE + (c & 1)));
+            pf_put(r, c, (unsigned int)(SKYHOOK_GRID_BASE
+                                       + ((r & 3) << 3) + (c & 7)));
         pet_dog(); /* writing 4K cells outlasts slow frames */
     }
 }
