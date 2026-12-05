@@ -9,11 +9,12 @@
  * frame sets MAGIC.
  * Draws the saucer as 4 height-4 motion objects in a 4-wide
  * arrangement, with its palette loaded into the sprite palette bank.
- * Each frame the loop flies the plan (climb the banks at one
- * heading, back down, then the same on the opposite heading) and
- * chases the four engine shades around pens 8-11.
+ * Each frame the loop reads the left trackball, turns the roll into
+ * one movement vector, and drives both the saucer's bank frame and
+ * the tilemap scroll from that vector: the saucer stays centered and
+ * the map scrolls under it. The engine chase runs every 4 frames.
  * Draws the tilemap into playfield RAM: 2x2 pre-rendered iso panels
- * of 20x20 cells, scrolling slowly through the 512x512 playfield.
+ * of 20x20 cells in the 512x512 playfield.
  * Tile pixels live in the cartridge graphics ROMs, which the probe
  * stands in for via the board's
  * load_gfx entry point until those ROMs exist.
@@ -40,6 +41,19 @@
 #define XSCROLL (*(volatile unsigned short *)0x800000U)
 #define YSCROLL (*(volatile unsigned short *)0x820000U)
 
+/* Left trackball, player 1: MAME atarisy1.cpp maps $F20000-$F20007
+ * to trakball_r. $F20000 is u, $F20002 is v, 16-bit reads, value in
+ * the low byte. The even read refreshes both values from the ports,
+ * so read u first, then v. The pair is the 45-degree-rotated
+ * trackball: u = x + y, v = x - y, each wrapping mod 256, where x
+ * is the P1 X counter (reversed: rolling right decrements it) and y
+ * is the P1 Y counter (rolling down increments it). The game diffs
+ * successive reads, then inverts the rotation: screen-right is
+ * -(du + dv) / 2, screen-down is (du - dv) / 2. Shifts, not /, keep
+ * the 68010 off the libgcc divide helpers elsewhere in this file. */
+#define TRK_U (*(volatile unsigned short *)0xF20000U)
+#define TRK_V (*(volatile unsigned short *)0xF20002U)
+
 /* Tilemap: 2x2 pre-rendered iso panels of 20x20 cells, 8-cell
  * margins and gutters. 8 + 20 + 8 + 20 + 8 = 64. Panel origins,
  * top-left based. Panels are baked by tools/render_panels.py
@@ -60,23 +74,18 @@ static const unsigned char sq_oy[4] = { 8, 8, 36, 36 };
 #define ENGINE_FIRST 8
 #define CHASE_SHIFT 2
 
-/* Flight plan, one step each 12 frames (indices into
- * saucer_frame_tile). Climb the banks step by step, then back down,
- * then the same on the opposite heading: level, L1-L5 at 080, back
- * down to level, then L1-L5 at 260, back down to level, repeat.
- * Counters only: / and % pull in libgcc divide routines, and this
- * toolchain's libgcc holds 68020-only instructions (a BSR.L in
- * __umodsi3) that trap the 68010 and reboot-loop the board. */
-#define STEP_HOLD 12
-#define SEQ_LEN 20
-static const unsigned char seq[SEQ_LEN] = {
-    0,
-    5, 23, 41, 59, 77,
-    59, 41, 23, 5,
-    0,
-    14, 32, 50, 68, 86,
-    68, 50, 32, 14
-};
+/* Frame table: flat = 0, then L1-L5 (3/6/9/12/15 deg) x 18 dirs.
+ * Level base for level L is the flat frame's index plus the levels
+ * below it: 1, 19, 37, 55, 73. Frame = base[level] + dir. */
+static const unsigned char level_base[6] = { 0, 1, 19, 37, 55, 73 };
+
+/* Scroll: world position in sixteenths of a pixel; the window follows
+ * the saucer, so the scroll registers take the position directly.
+ * Increasing XSCROLL moves the window right through the playfield,
+ * so the image shifts left as the saucer moves right. Shift 4 keeps
+ * a full-tilt roll (up to ~100 trackball counts/frame per axis) near
+ * 6 px/frame; shift 2 let the same roll hit 25 px/frame. */
+#define SCROLL_SHIFT 4
 
 /* Bumped by the VBLANK handler in crt0.S, once per interrupt. */
 volatile unsigned short vblank_count;
@@ -160,8 +169,24 @@ static void init_tilemap(void)
         pet_dog(); /* clearing 4K cells outlasts slow frames */
     }
 
-    for (i = 0; i < 16; i++)
-        PAL_RAM[PF_PAL_BASE + i] = saucer_palette[i];
+    /* Unrolled like the motion-object palette above: the same
+     * postincrement-into-indexed codegen hazard applies here. */
+    PAL_RAM[PF_PAL_BASE + 0] = saucer_palette[0];
+    PAL_RAM[PF_PAL_BASE + 1] = saucer_palette[1];
+    PAL_RAM[PF_PAL_BASE + 2] = saucer_palette[2];
+    PAL_RAM[PF_PAL_BASE + 3] = saucer_palette[3];
+    PAL_RAM[PF_PAL_BASE + 4] = saucer_palette[4];
+    PAL_RAM[PF_PAL_BASE + 5] = saucer_palette[5];
+    PAL_RAM[PF_PAL_BASE + 6] = saucer_palette[6];
+    PAL_RAM[PF_PAL_BASE + 7] = saucer_palette[7];
+    PAL_RAM[PF_PAL_BASE + 8] = saucer_palette[8];
+    PAL_RAM[PF_PAL_BASE + 9] = saucer_palette[9];
+    PAL_RAM[PF_PAL_BASE + 10] = saucer_palette[10];
+    PAL_RAM[PF_PAL_BASE + 11] = saucer_palette[11];
+    PAL_RAM[PF_PAL_BASE + 12] = saucer_palette[12];
+    PAL_RAM[PF_PAL_BASE + 13] = saucer_palette[13];
+    PAL_RAM[PF_PAL_BASE + 14] = saucer_palette[14];
+    PAL_RAM[PF_PAL_BASE + 15] = saucer_palette[15];
 
     for (i = 0; i < 4; i++) {
         unsigned int ox = sq_ox[i];
@@ -197,14 +222,100 @@ static void chase_step(unsigned int phase)
     PAL_RAM[MO_PAL_BASE + 11] = saucer_palette[ENGINE_FIRST + ((3 + phase) & 3)];
 }
 
+/* One movement vector from the left trackball. Deltas are
+ * wrap-aware: (signed char)(cur - prev) turns the mod-256 counter
+ * into a signed per-frame delta. */
+static unsigned char prev_u, prev_v;
+
+static void trackball_step(int *vx, int *vy)
+{
+    unsigned char u = (unsigned char)(TRK_U & 0xFFU);
+    unsigned char v = (unsigned char)(TRK_V & 0xFFU);
+    int du = (signed char)(u - prev_u);
+    int dv = (signed char)(v - prev_v);
+
+    prev_u = u;
+    prev_v = v;
+    *vx = -((du + dv) >> 1); /* screen-right: undo x reversal and rotation */
+    *vy = (du - dv) >> 1; /* screen-down: undo the rotation */
+}
+
+/* Bank level from speed (|vx| + |vy|, Manhattan: no sqrt, no
+ * division). Stopped is flat; one level per 8 counts/frame up to
+ * L5. Thresholds are the feel knobs. */
+static unsigned int level_from_speed(unsigned int speed)
+{
+    unsigned int level;
+
+    if (speed == 0)
+        return 0;
+    level = 1 + (speed >> 3);
+    return level > 5 ? 5 : level;
+}
+
+/* Direction index from the movement vector: 0 = screen-up,
+ * clockwise in 20-degree steps. Frames are rendered to screen
+ * headings (file AAA banks toward screen AAA; the screen-to-world
+ * table in tools/render_saucer_banks.py handles the IsoCam), so
+ * this maps the screen vector straight to the frame. Sector
+ * boundaries sit halfway between frame directions, at 20/40/60/80
+ * degrees from the nearer screen axis: tan * 256 = 93/215/443/1452,
+ * computed by shift-add. No * / % anywhere in this file: they risk
+ * libgcc helpers, and this toolchain's libgcc holds 68020-only
+ * instructions (a BSR.L in __umodsi3) that trap the 68010 and
+ * reboot-loop the board. */
+static unsigned int dir_from_vec(int vx, int vy)
+{
+    unsigned int ax = vx < 0 ? (unsigned int)(-vx) : (unsigned int)vx;
+    unsigned int ay = vy < 0 ? (unsigned int)(-vy) : (unsigned int)vy;
+    unsigned long t = (unsigned long)ay << 8;
+    unsigned long p93 = ((unsigned long)ax << 6) + ((unsigned long)ax << 4)
+        + ((unsigned long)ax << 3) + ((unsigned long)ax << 2) + ax;
+    unsigned long p215 = ((unsigned long)ax << 7) + ((unsigned long)ax << 6)
+        + ((unsigned long)ax << 4) + ((unsigned long)ax << 2)
+        + ((unsigned long)ax << 1) + ax;
+    unsigned long p443 = ((unsigned long)ax << 8) + ((unsigned long)ax << 7)
+        + ((unsigned long)ax << 5) + ((unsigned long)ax << 4)
+        + ((unsigned long)ax << 3) + ((unsigned long)ax << 1) + ax;
+    unsigned long p1452 = ((unsigned long)ax << 10) + ((unsigned long)ax << 8)
+        + ((unsigned long)ax << 7) + ((unsigned long)ax << 5)
+        + ((unsigned long)ax << 3) + ((unsigned long)ax << 2);
+    unsigned int sector;
+
+    if (t < p93)
+        sector = 0; /* within 20 deg of the X axis */
+    else if (t < p215)
+        sector = 1;
+    else if (t < p443)
+        sector = 2;
+    else if (t < p1452)
+        sector = 3;
+    else
+        sector = 4; /* within 10 deg of the Y axis */
+
+    if (vx >= 0 && vy < 0) /* NE: 0-90 deg from north */
+        return 4 - sector;
+    if (vx >= 0) /* SE: 90-180 */
+        return 5 + sector;
+    if (vy >= 0) /* SW: 180-270 */
+        return 13 - sector;
+    /* NW: 270-360; sector 4 wraps 18 -> 0 */
+    {
+        unsigned int d = 14 + sector;
+        return d >= 18 ? 0 : d;
+    }
+}
+
 int main(void)
 {
     unsigned int frame = 0;
     unsigned short last;
     unsigned int last_bank = 0;
     unsigned int last_chase = 0;
-    unsigned int hold = 0;
-    unsigned int step = 0;
+    unsigned int cur_level = 0;
+    unsigned int last_dir = 0;
+    long pos_x = 0;
+    long pos_y = 0;
 
     RES_MAGIC = 0;
     RES_FRAME = 0;
@@ -212,6 +323,11 @@ int main(void)
 
     init_saucer();
     init_tilemap();
+
+    /* Seed the trackball previous values before the first frame,
+     * so the first delta is zero and not a jump. */
+    prev_u = (unsigned char)(TRK_U & 0xFFU);
+    prev_v = (unsigned char)(TRK_V & 0xFFU);
 
     /* crt0 starts with all levels masked ($2700). VBLANK is IRQ4, so
      * mask 3 lets it (and only levels above it) through. */
@@ -227,28 +343,35 @@ int main(void)
         pet_dog(); /* one strobe per frame; ~8 missed edges reboots */
         RES_FRAME = (unsigned short)frame;
         RES_IRQ = vblank_count;
-        /* Slow diagonal drift of the tilemap through the 512x512
-         * playfield. The map wraps, so this runs forever. */
-        XSCROLL = (unsigned short)((frame >> 2) & 0x1FFU);
-        YSCROLL = (unsigned short)((frame >> 3) & 0x1FFU);
         if (frame == 0)
             RES_MAGIC = MAGIC;
-        /* Flight plan: level, banked left, level, banked right,
-         * repeat. Engine chase, one step each 4 frames. Both only
-         * touch hardware on change. Counters instead of / and %
-         * keep the loop free of helper calls. */
+        /* One movement vector drives both the bank and the scroll:
+         * the saucer stays centered, the map scrolls under it.
+         * The bank eases one level per frame toward the target, so
+         * the saucer climbs and settles instead of snapping, and it
+         * keeps its heading while it levels out. The scroll and the
+         * bank only touch hardware on change. */
         {
-            unsigned int bank;
+            int vx, vy;
+            unsigned int speed, target, bank;
             unsigned int chase = (frame >> CHASE_SHIFT) & 3;
 
-            hold++;
-            if (hold >= STEP_HOLD) {
-                hold = 0;
-                step++;
-                if (step >= SEQ_LEN)
-                    step = 0;
-            }
-            bank = seq[step];
+            trackball_step(&vx, &vy);
+            speed = (unsigned int)(vx < 0 ? -vx : vx)
+                  + (unsigned int)(vy < 0 ? -vy : vy);
+            target = level_from_speed(speed);
+
+            if (cur_level < target)
+                cur_level++;
+            else if (cur_level > target)
+                cur_level--;
+
+            if (speed > 0)
+                last_dir = dir_from_vec(vx, vy);
+            if (cur_level == 0)
+                bank = 0;
+            else
+                bank = level_base[cur_level] + last_dir;
 
             if (bank != last_bank) {
                 set_bank(bank);
@@ -258,6 +381,11 @@ int main(void)
                 chase_step(chase);
                 last_chase = chase;
             }
+
+            pos_x += vx;
+            pos_y += vy;
+            XSCROLL = (unsigned short)((pos_x >> SCROLL_SHIFT) & 0x1FFU);
+            YSCROLL = (unsigned short)((pos_y >> SCROLL_SHIFT) & 0x1FFU);
         }
         frame++;
     }

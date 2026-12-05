@@ -39,7 +39,11 @@ flip the shading).
 Posing: bank *toward* movement direction θ by φ about the horizontal axis
 (−sinθ, cosθ, 0) via axis-angle on the `Saucer` empty. Flat + 3° (level 1)
 + 6° (level 2) + 9° (level 3) + 12° (level 4) + 15° (level 5),
-18 directions each in 20° steps (000...340). Rendered by
+18 directions each in 20° steps (000...340). File AAA banks toward
+screen direction AAA clockwise from screen-up: the IsoCam looks from
+world (1, −1), so the script translates each screen heading through
+its screen-to-world table and renders that world azimuth under the
+same screen-angle filename. Rendered by
 `tools/render_saucer_banks.py` headless from Blender.
 
 Render: Blender Workbench, flat light, MATERIAL color, no shadows,
