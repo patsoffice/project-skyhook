@@ -68,10 +68,28 @@ Three notes on the pattern, so it is maintained rather than replaced:
 - Body: each logical change on its own `-` bullet
 - Summarize what was added/changed and why, not just file names
 ## Emulator (phosphor MCP)
-- Build first: `make` produces build/skyhook.zip, build/game.elf, build/bios.elf.
-- Then open with absolute paths:
-  open {"machine": "skyhook",
-        "rom_path": "/path/to/project-skyhook/build/skyhook.zip",
-        "elf": ["/path/to/project-skyhook/build/game.elf",
-                "/path/to/project-skyhook/build/bios.elf"]}
-- After rebuilding, call reload. If status warns the zip is older than an ELF, run make again.
+
+The phosphor MCP server starts with no arguments and boots nothing. The
+agent drives everything through its tools. Paths below are relative and
+resolve against the server's working directory, which is the project
+root. If the server ever starts elsewhere, status shows the resolved
+path and errors name the directory it looked in.
+
+- Build first with `make`, then open the machine:
+  open {"machine": "skyhook", "rom_path": "build/skyhook.zip",
+        "elf": ["build/game.elf", "build/bios.elf"]}
+  open returns the status: machine, CPUs (0 is the M68010, 1 is the
+  6502), inputs, watchdog support, and which CPUs the ELF files label.
+- Run and look: run_frames {"n": 600, "stop_on_watchdog": true}, then
+  screenshot {} and cpu_state {}. A watchdog fire stops the run in that
+  frame and reports the last kick and each frame's PC, named from the
+  symbols.
+- Inspect by name: read_var {"name": "vblank_count"},
+  disassemble {"addr": "_vblank", "count": 8}, or arm a watch and run
+  one frame to see each write with its PC.
+- Go back and trace: run_to_frame {"n": 130} cold-boots and replays
+  the logged inputs and pokes. trace steps instruction by instruction
+  from there, then restores the machine.
+- After a code change, run make and call reload {}. That boots the new
+  zip cold and re-reads the ELF files, and watches stay armed. If
+  status warns the zip is older than an ELF, run make again.
